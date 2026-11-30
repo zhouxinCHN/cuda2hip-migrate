@@ -227,8 +227,10 @@ P6_deferred_platform         14
 |-- skills/
 |   `-- cuda-samples-v12.9-rocm10/SKILL.md
 |-- src/rocm10_samples_compat/
+|   |-- case.py
 |   |-- checkout.py
 |   |-- cli.py
+|   |-- conversion.py
 |   |-- cuda_root.py
 |   |-- environment.py
 |   |-- hipify.py
@@ -237,8 +239,10 @@ P6_deferred_platform         14
 |   |-- process.py
 |   |-- project.py
 |   |-- redirects.py
-|   |-- workspace.py
+|   |-- sample_case.py
+|   |-- source_case.py
 |   |-- spec.py
+|   |-- workspace.py
 |   |-- data/cuda-samples-v12.9.json
 |   |-- data/specs/*.json
 |   |-- overlay/rocm10_compat/

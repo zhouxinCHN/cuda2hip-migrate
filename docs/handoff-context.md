@@ -70,9 +70,12 @@ Implemented:
 - shared source-conversion core in `conversion.py`: pre-HIPIFY routing,
   per-unit and standalone-header HIPIFY, deterministic rules, residual-CUDA
   inspection and requirement collection operate on a caller-supplied tree and
-  translation units. `project.py` now owns only discovery, compile-database and
-  CMake configuration, reports and the CLI-facing outcome; `convert` delegates
-  all conversion stages to the core with identical output;
+  translation units. `project.py` owns only discovery, compile-database and
+  CMake configuration, reports and the CLI-facing outcome; `pipeline.py`
+  owns sample copying, build/run and evidence. Both `convert` and the CUDA
+  Samples pipeline delegate their conversion stages to the same core, using
+  flat/recursive, global/per-unit and fail-fast/continue policies where their
+  behavior differs;
 - project-level `convert` developer preview for arbitrary source trees:
   recursive layout, optional explicit compile database, automatic CMake
   configuration when a root `CMakeLists.txt` exists, response-file expansion,
@@ -82,10 +85,15 @@ Implemented:
   `<output>/.tmp/<project>/{cmake-build,hipify,tmpdir}`; sample acceptance uses
   `<artifacts>/.tmp/<sample>/{hipify,hipcc,run}`. HIPIFY gets both `--temp-dir`
   and `TMPDIR`, and child CMake/hipcc/run processes inherit `TMPDIR/TMP/TEMP`;
-- Docker-target verification: 188 tests (184 pass, 3 skipped, one pre-existing
-  environment error), including real HIPIFY + hipcc integration tests for
-  `vectorAdd`, an include-directory CUDA header and an auto-configured CMake CUDA
-  project, plus the P0, P1 and P2 batch regressions.
+- Verification: the local suite is 219 tests with 4 environment skips; on the
+  Docker target every test runs except the pre-existing
+  `test_cuda_12_9_official_syntax` setup error (it reads
+  `/home/mark/cuda-12.9/include`, while the target toolkit is
+  `/usr/local/cuda-12.9`). Real HIPIFY + hipcc integration covers `vectorAdd`,
+  an include-directory CUDA header and an auto-configured CMake CUDA project.
+  P0, P1 and P2 remain at their recorded C1/C2/C3 results after the shared-core
+  migration, and the converted sample trees are byte-identical to the earlier
+  evidence runs.
 
 Not implemented:
 

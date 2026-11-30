@@ -19,22 +19,28 @@ import json
 import shutil
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from importlib.resources import files
 from pathlib import Path
 
 from . import environment
 from .checkout import Checkout, sample_directory
+from .conversion import (
+    ConversionRequest,
+    ConversionState,
+    RedirectValidationError,
+    TranslationUnit,
+    packaged_overlay,
+    run_conversion,
+)
 from .cuda_root import CudaRoot, resolve_cuda_root
-from .hipify import HipifyError, hipify_source
+from .hipify import HipifyError
 from .process import run_logged, unified_diff
 from .redirects import (
     DEFAULT_REDIRECTS,
+    RULE_ID as REDIRECT_RULE_ID,
     Redirect,
-    apply_redirects,
     matched_header,
-    remaining_redirect_headers,
 )
-from .rules import RULE_IDS, RuleChange, apply_post_hipify_rules, rule_hits
+from .rules import RULE_IDS, RuleChange, rule_hits
 from .sample_case import attach_case_evidence
 from .spec import ADAPTATION_DEFINES, SampleSpec
 from .workspace import (
@@ -53,7 +59,6 @@ PARSE_SUPPORT_ARGS: tuple[str, ...] = ("-include", "rocm10_compat/parse_support.
 TEXT_SUFFIXES = frozenset({".cu", ".cpp", ".c", ".cuh", ".h", ".hpp"})
 HIPIFY_SUFFIXES = frozenset({".cu", ".cpp", ".c"})
 BUILD_SUFFIXES = frozenset({".cu", ".cpp", ".c"})
-HIP_TAIL = ".hip"
 
 
 class StageError(RuntimeError):
@@ -95,7 +100,7 @@ class SampleRun:
 
 def overlay_directory() -> Path:
     """Return the packaged Common helper overlay directory."""
-    return Path(str(files("rocm10_samples_compat").joinpath("overlay")))
+    return packaged_overlay()
 
 
 def _stage_dir(root: Path, stage: str) -> Path:
@@ -104,6 +109,13 @@ def _stage_dir(root: Path, stage: str) -> Path:
         shutil.rmtree(directory)
     directory.mkdir(parents=True)
     return directory
+
+
+def _clear_stage(root: Path, stage: str) -> None:
+    """Remove a stage directory so the shared core can create it atomically."""
+    directory = root / stage
+    if directory.exists():
+        shutil.rmtree(directory)
 
 
 def _copy_sources(sample_dir: Path, destination: Path) -> list[str]:
@@ -116,92 +128,6 @@ def _copy_sources(sample_dir: Path, destination: Path) -> list[str]:
     if not copied:
         raise StageError("source", "C1", f"no compilable sources in {sample_dir}")
     return copied
-
-
-def _preprocess(stage: Path, redirects: tuple[Redirect, ...]) -> list[RuleChange]:
-    changes: list[RuleChange] = []
-    texts: list[str] = []
-    for path in sorted(stage.iterdir()):
-        if not path.is_file() or path.suffix.lower() not in TEXT_SUFFIXES:
-            continue
-        text = path.read_text(encoding="utf-8")
-        updated, file_changes = apply_redirects(text, redirects)
-        if file_changes:
-            path.write_text(updated, encoding="utf-8")
-            changes.extend(file_changes)
-        # The invariant is about the tree *after* rewriting: a declared header
-        # that is still included means no redirect fired for it.
-        texts.append(updated)
-
-    remaining = remaining_redirect_headers(texts, redirects)
-    if remaining:
-        names = ", ".join(remaining)
-        raise StageError(
-            "redirect",
-            "C1",
-            f"declared redirect(s) did not fire; header(s) still included: {names}",
-        )
-    return changes
-
-
-def _hipify(
-    preprocessed: Path,
-    hipified: Path,
-    *,
-    cuda_root: CudaRoot,
-    include_dirs: tuple[Path, ...],
-    defines: tuple[str, ...],
-    separable_compilation: bool,
-    temp_dir: Path,
-) -> None:
-    # Start from the preprocessed tree so that files HIPIFY does not translate
-    # (local headers it was not asked to process, data files) still reach the
-    # build directory unchanged.
-    for path in sorted(preprocessed.iterdir()):
-        if path.is_file():
-            shutil.copy2(path, hipified / path.name)
-
-    for name in sorted(path.name for path in preprocessed.iterdir()):
-        source = preprocessed / name
-        if not source.is_file() or source.suffix.lower() not in HIPIFY_SUFFIXES:
-            continue
-        hipify_source(
-            source,
-            hipified / name,
-            cuda_root=cuda_root,
-            include_dirs=include_dirs,
-            local_headers=True,
-            extra_args=tuple(
-                ["--skip-excluded-preprocessor-conditional-blocks"]
-                + [f"-D{define}" for define in defines]
-            ),
-            clang_args=PARSE_SUPPORT_ARGS
-            + (("-fgpu-rdc",) if separable_compilation else ()),
-            temp_dir=temp_dir,
-        )
-
-    # hipify-clang writes translated local headers next to their input with a
-    # ".hip" suffix; move them into place so quoted includes resolve.
-    for produced in sorted(preprocessed.glob(f"*{HIP_TAIL}")):
-        target = hipified / produced.name[: -len(HIP_TAIL)]
-        shutil.move(str(produced), str(target))
-
-
-def _apply_rules(hipified: Path, adapted: Path) -> list[RuleChange]:
-    for path in sorted(hipified.iterdir()):
-        if path.is_file():
-            shutil.copy2(path, adapted / path.name)
-
-    changes: list[RuleChange] = []
-    for path in sorted(adapted.iterdir()):
-        if not path.is_file() or path.suffix.lower() not in TEXT_SUFFIXES:
-            continue
-        text = path.read_text(encoding="utf-8")
-        updated, file_changes = apply_post_hipify_rules(text)
-        if file_changes:
-            path.write_text(updated, encoding="utf-8")
-            changes.extend(file_changes)
-    return changes
 
 
 def _build_command(
@@ -498,7 +424,63 @@ def run_sample(
         preprocessed = _stage_dir(work, "preprocessed")
         for path in sorted(source_stage.iterdir()):
             shutil.copy2(path, preprocessed / path.name)
-        redirect_changes = _preprocess(preprocessed, redirects)
+
+        _clear_stage(work, "hipified")
+        _clear_stage(work, "adapted")
+        units = tuple(
+            TranslationUnit(Path(path.name))
+            for path in sorted(preprocessed.iterdir())
+            if path.is_file() and path.suffix.lower() in HIPIFY_SUFFIXES
+        )
+        state = ConversionState()
+        try:
+            run_conversion(
+                ConversionRequest(
+                    input_root=sample_dir,
+                    preprocessed=preprocessed,
+                    hipified=work / "hipified",
+                    adapted=work / "adapted",
+                    overlay=overlay_directory(),
+                    cuda_root=cuda_root,
+                    units=units,
+                    temp_dir=sample_temp / "hipify",
+                    redirects=redirects,
+                    require_remaining_redirects=True,
+                    recursive=False,
+                    extra_defines=ADAPTATION_DEFINES,
+                    # The ROCm include directory is deliberately absent:
+                    # hipify-clang defines __HIP_PLATFORM_NVIDIA__, so making
+                    # HIP headers reachable during translation selects HIP's
+                    # NVIDIA shim and fails. The overlay header is parse-safe
+                    # without them (see its __HIPCC__ branch), and hipcc finds
+                    # HIP headers on its own.
+                    #
+                    # The source directory is absent too: a quoted local header
+                    # such as scalarProd_kernel.cuh resolves relative to its
+                    # source file, and putting the source directory on the
+                    # include path makes hipify-clang parse the translation
+                    # unit as a local header and fail.
+                    include_dirs=(checkout.common, overlay_directory()),
+                    clang_args=PARSE_SUPPORT_ARGS
+                    + (("-fgpu-rdc",) if spec.separable_compilation else ()),
+                    standalone_headers=False,
+                    cuda_version_define=False,
+                    inspect_residuals=False,
+                    stop_on_hipify_error=True,
+                ),
+                state=state,
+            )
+        except RedirectValidationError as error:
+            raise StageError("redirect", "C1", str(error)) from error
+
+        redirect_changes = [
+            change for _relative, change in state.changes
+            if change.rule_id == REDIRECT_RULE_ID
+        ]
+        rule_changes = [
+            change for _relative, change in state.changes
+            if change.rule_id != REDIRECT_RULE_ID
+        ]
         if redirect_changes:
             (work / "redirects.json").write_text(
                 json.dumps(_merge_changes(redirect_changes), indent=2), encoding="utf-8"
@@ -512,27 +494,7 @@ def run_sample(
         )
         evidence["redirects"]["hits"] = [{"header": header} for header in matched]  # type: ignore[index]
 
-        hipified = _stage_dir(work, "hipified")
-        _hipify(
-            preprocessed,
-            hipified,
-            cuda_root=cuda_root,
-            # The ROCm include directory is deliberately absent: hipify-clang
-            # defines __HIP_PLATFORM_NVIDIA__, so making HIP headers reachable
-            # during translation selects HIP's NVIDIA shim and fails. The
-            # overlay header is parse-safe without them (see its __HIPCC__
-            # branch), and hipcc finds HIP headers on its own.
-            #
-            # The source directory is absent too: a quoted local header such as
-            # scalarProd_kernel.cuh resolves relative to its source file, and
-            # putting the source directory on the include path makes hipify-clang
-            # parse the translation unit as a local header and fail.
-            include_dirs=(checkout.common, overlay_directory()),
-            defines=ADAPTATION_DEFINES,
-            separable_compilation=spec.separable_compilation,
-            temp_dir=sample_temp / "hipify",
-        )
-
+        hipified = work / "hipified"
         for name in spec.sources:
             before = (preprocessed / name).read_text(encoding="utf-8")
             after = (hipified / name).read_text(encoding="utf-8")
@@ -541,8 +503,7 @@ def run_sample(
                 with (work / "hipify.diff").open("a", encoding="utf-8") as handle:
                     handle.write(diff)
 
-        adapted = _stage_dir(work, "adapted")
-        rule_changes = _apply_rules(hipified, adapted)
+        adapted = work / "adapted"
         if rule_changes:
             (work / "rules.json").write_text(
                 json.dumps(_merge_changes(rule_changes), indent=2), encoding="utf-8"

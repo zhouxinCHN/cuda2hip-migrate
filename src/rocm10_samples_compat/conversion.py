@@ -25,6 +25,7 @@ from .redirects import (
     Redirect,
     apply_redirects,
     matched_header,
+    remaining_redirect_headers,
 )
 from .rules import (
     RULE_REQUIREMENTS,
@@ -195,6 +196,12 @@ class ConversionRequest:
     directories. The caller must not use the input tree as any of them.
     ``compile_database`` enables the warning for CUDA sources that the caller
     copied but did not select for translation.
+
+    Defaults describe a recursively discovered project with per-unit compiler
+    options and automatic include-redirect selection. A flat sample tree sets
+    ``recursive=False``, supplies its declared ``redirects``, global
+    ``include_dirs``/``extra_defines`` and ``clang_args``, and turns off the
+    standalone header pass and CUDA-version define.
     """
 
     input_root: Path
@@ -208,6 +215,16 @@ class ConversionRequest:
     request_defines: tuple[str, ...] = ()
     compile_database: bool = False
     hipify: HipifyCallable = hipify_source
+    redirects: tuple[Redirect, ...] | None = None
+    require_remaining_redirects: bool = False
+    recursive: bool = True
+    extra_defines: tuple[str, ...] = ()
+    include_dirs: tuple[Path, ...] = ()
+    clang_args: tuple[str, ...] = ()
+    standalone_headers: bool = True
+    cuda_version_define: bool = True
+    inspect_residuals: bool = True
+    stop_on_hipify_error: bool = False
 
 
 @dataclass(frozen=True)
@@ -217,6 +234,17 @@ class ConversionResult:
     state: ConversionState
     redirects: tuple[Redirect, ...]
     requirements: dict[str, object]
+
+
+class RedirectValidationError(RuntimeError):
+    """A declared include redirect did not fire and the tree still includes it."""
+
+    def __init__(self, headers: tuple[str, ...]):
+        self.headers = headers
+        super().__init__(
+            "declared redirect(s) did not fire; header(s) still included: "
+            + ", ".join(headers)
+        )
 
 
 def is_within(child: Path, parent: Path) -> bool:
@@ -289,14 +317,21 @@ def _effective_defines(
     unit: TranslationUnit,
     *,
     request_defines: tuple[str, ...],
+    extra_defines: tuple[str, ...],
     cuda_root: CudaRoot,
+    cuda_version_define: bool,
 ) -> tuple[str, ...]:
     defines = list(unit.defines)
     for extra in request_defines:
         name = extra.split("=", 1)[0]
         defines = [item for item in defines if item.split("=", 1)[0] != name]
         defines.append(extra)
-    if cuda_root.version is not None and "CUDART_VERSION" not in _defined_names(tuple(defines)):
+    defines.extend(extra_defines)
+    if (
+        cuda_version_define
+        and cuda_root.version is not None
+        and "CUDART_VERSION" not in _defined_names(tuple(defines))
+    ):
         defines.append(f"CUDART_VERSION={cuda_root.version}")
     return tuple(defines)
 
@@ -309,18 +344,33 @@ def _hipify_arguments(
     input_root: Path,
     cuda_root: CudaRoot,
     request_defines: tuple[str, ...],
+    extra_defines: tuple[str, ...],
+    include_dirs: tuple[Path, ...],
+    cuda_version_define: bool,
     redirects: tuple[Redirect, ...],
     state: ConversionState,
 ) -> tuple[list[str], tuple[str, ...]]:
     defines = _effective_defines(
-        unit, request_defines=request_defines, cuda_root=cuda_root
+        unit,
+        request_defines=request_defines,
+        extra_defines=extra_defines,
+        cuda_root=cuda_root,
+        cuda_version_define=cuda_version_define,
     )
-    if cuda_root.version is not None and "CUDART_VERSION" not in _defined_names(
-        unit.defines + request_defines
+    if (
+        cuda_version_define
+        and cuda_root.version is not None
+        and "CUDART_VERSION"
+        not in _defined_names(unit.defines + request_defines + extra_defines)
     ):
         state.adapter_defines.add(f"CUDART_VERSION={cuda_root.version}")
 
-    extra_args = ["--skip-excluded-preprocessor-conditional-blocks"]
+    extra_args = [
+        item
+        for directory in include_dirs
+        for item in ("-I", str(directory))
+    ]
+    extra_args.append("--skip-excluded-preprocessor-conditional-blocks")
     extra_args.extend(f"-D{define}" for define in defines)
     extra_args.extend(f"--extra-arg=-U{define}" for define in unit.undefines)
     if unit.standard:
@@ -332,7 +382,8 @@ def _hipify_arguments(
     extra_args.extend(
         _unit_includes(unit, input_root=input_root, stage_root=preprocessed)
     )
-    if redirects:
+    global_includes = {path.resolve() for path in include_dirs}
+    if redirects and overlay.resolve() not in global_includes:
         extra_args.extend(["-I", str(overlay)])
     return extra_args, defines
 
@@ -443,12 +494,17 @@ def _hipify_headers(
     input_root: Path,
     cuda_root: CudaRoot,
     request_defines: tuple[str, ...],
+    extra_defines: tuple[str, ...],
+    include_dirs: tuple[Path, ...],
+    clang_args: tuple[str, ...],
+    cuda_version_define: bool,
     redirects: tuple[Redirect, ...],
     preexisting_hips: set[Path],
     translated_headers: dict[Path, bytes],
     state: ConversionState,
     temp_dir: Path,
     hipify: HipifyCallable,
+    stop_on_hipify_error: bool,
 ) -> None:
     for source in sorted(preprocessed.rglob("*")):
         if not source.is_file() or source.suffix.lower() not in HEADER_SUFFIXES:
@@ -482,6 +538,9 @@ def _hipify_headers(
                 input_root=input_root,
                 cuda_root=cuda_root,
                 request_defines=request_defines,
+                extra_defines=extra_defines,
+                include_dirs=include_dirs,
+                cuda_version_define=cuda_version_define,
                 redirects=redirects,
                 state=state,
             )
@@ -493,6 +552,7 @@ def _hipify_headers(
                     include_dirs=(),
                     local_headers=True,
                     extra_args=tuple(extra_args),
+                    clang_args=clang_args,
                     temp_dir=temp_dir,
                 )
             except HipifyError as error:
@@ -516,6 +576,8 @@ def _hipify_headers(
                 state.logs.append(
                     f"=== header {relative.as_posix()} FAILED ===\n{error}\n"
                 )
+                if stop_on_hipify_error:
+                    raise
                 continue
 
             successes += 1
@@ -576,10 +638,16 @@ def _hipify_units(
     input_root: Path,
     cuda_root: CudaRoot,
     request_defines: tuple[str, ...],
+    extra_defines: tuple[str, ...],
+    include_dirs: tuple[Path, ...],
+    clang_args: tuple[str, ...],
+    cuda_version_define: bool,
+    standalone_headers: bool,
     redirects: tuple[Redirect, ...],
     state: ConversionState,
     temp_dir: Path,
     hipify: HipifyCallable,
+    stop_on_hipify_error: bool,
 ) -> None:
     shutil.copytree(preprocessed, hipified)
     preexisting_hips = {
@@ -612,6 +680,9 @@ def _hipify_units(
             input_root=input_root,
             cuda_root=cuda_root,
             request_defines=request_defines,
+            extra_defines=extra_defines,
+            include_dirs=include_dirs,
+            cuda_version_define=cuda_version_define,
             redirects=redirects,
             state=state,
         )
@@ -624,6 +695,7 @@ def _hipify_units(
                 include_dirs=(),
                 local_headers=True,
                 extra_args=tuple(extra_args),
+                clang_args=clang_args,
                 temp_dir=temp_dir,
             )
         except HipifyError as error:
@@ -646,6 +718,8 @@ def _hipify_units(
             state.logs.append(
                 f"=== {unit.path.as_posix()} FAILED ===\n{error}\n"
             )
+            if stop_on_hipify_error:
+                raise
             continue
 
         state.translated_units += 1
@@ -676,6 +750,9 @@ def _hipify_units(
             continue
         state.unit_records.append({**unit.as_dict(), "status": "not-a-cuda-unit"})
 
+    if not standalone_headers:
+        return
+
     _hipify_headers(
         units=units,
         preprocessed=preprocessed,
@@ -684,18 +761,30 @@ def _hipify_units(
         input_root=input_root,
         cuda_root=cuda_root,
         request_defines=request_defines,
+        extra_defines=extra_defines,
+        include_dirs=include_dirs,
+        clang_args=clang_args,
+        cuda_version_define=cuda_version_define,
         redirects=redirects,
         preexisting_hips=preexisting_hips,
         translated_headers=translated_headers,
         state=state,
         temp_dir=temp_dir,
         hipify=hipify,
+        stop_on_hipify_error=stop_on_hipify_error,
     )
 
 
-def _apply_rules(hipified: Path, adapted: Path, state: ConversionState) -> None:
+def _apply_rules(
+    hipified: Path,
+    adapted: Path,
+    state: ConversionState,
+    *,
+    recursive: bool = True,
+) -> None:
     shutil.copytree(hipified, adapted)
-    for path in sorted(adapted.rglob("*")):
+    paths = adapted.rglob("*") if recursive else adapted.iterdir()
+    for path in sorted(paths):
         if not path.is_file() or path.suffix.lower() not in TEXT_SUFFIXES:
             continue
         try:
@@ -868,11 +957,15 @@ def _route_sources(
     *,
     overlay: Path,
     state: ConversionState,
+    redirects: tuple[Redirect, ...] | None,
+    recursive: bool,
+    require_remaining: bool,
 ) -> tuple[Redirect, ...]:
     """Apply pre-HIPIFY include routing to every text file in the stage."""
     texts: list[str] = []
     text_paths: list[Path] = []
-    for path in sorted(preprocessed.rglob("*")):
+    paths = preprocessed.rglob("*") if recursive else preprocessed.iterdir()
+    for path in sorted(paths):
         if not path.is_file() or path.suffix.lower() not in TEXT_SUFFIXES:
             continue
         try:
@@ -888,10 +981,16 @@ def _route_sources(
             continue
         text_paths.append(path)
 
-    redirects = _select_redirects(texts, overlay=overlay, state=state)
-    state.redirects = redirects
+    active = (
+        _select_redirects(texts, overlay=overlay, state=state)
+        if redirects is None
+        else redirects
+    )
+    state.redirects = active
+    updated_texts: list[str] = []
     for path, text in zip(text_paths, texts):
-        updated, changes = apply_redirects(text, redirects)
+        updated, changes = apply_redirects(text, active)
+        updated_texts.append(updated)
         if not changes:
             continue
         path.write_text(updated, encoding="utf-8")
@@ -905,7 +1004,12 @@ def _route_sources(
                     "replacement": change.after,
                 }
             )
-    return redirects
+
+    if require_remaining:
+        remaining = remaining_redirect_headers(updated_texts, active)
+        if remaining:
+            raise RedirectValidationError(remaining)
+    return active
 
 
 def run_conversion(
@@ -919,6 +1023,9 @@ def run_conversion(
         request.preprocessed,
         overlay=request.overlay,
         state=active,
+        redirects=request.redirects,
+        recursive=request.recursive,
+        require_remaining=request.require_remaining_redirects,
     )
 
     # A source outside the compile database is still copied but cannot safely
@@ -954,12 +1061,20 @@ def run_conversion(
             input_root=request.input_root,
             cuda_root=request.cuda_root,
             request_defines=request.request_defines,
+            extra_defines=request.extra_defines,
+            include_dirs=request.include_dirs,
+            clang_args=request.clang_args,
+            cuda_version_define=request.cuda_version_define,
+            standalone_headers=request.standalone_headers,
             redirects=redirects,
             state=active,
             temp_dir=request.temp_dir,
             hipify=request.hipify,
+            stop_on_hipify_error=request.stop_on_hipify_error,
         )
     except HipifyError as error:
+        if request.stop_on_hipify_error:
+            raise
         active.add(
             ConversionIssue(
                 kind="hipify-failure",
@@ -970,8 +1085,9 @@ def run_conversion(
         )
 
     filter_stage = request.hipified if request.hipified.is_dir() else request.preprocessed
-    _apply_rules(filter_stage, request.adapted, active)
-    _inspect_residuals(request.adapted, active)
+    _apply_rules(filter_stage, request.adapted, active, recursive=request.recursive)
+    if request.inspect_residuals:
+        _inspect_residuals(request.adapted, active)
     requirements = _requirements(active, request.overlay)
     return ConversionResult(
         state=active,

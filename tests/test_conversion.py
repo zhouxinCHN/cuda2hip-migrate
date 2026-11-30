@@ -14,8 +14,9 @@ from rocm10_samples_compat.conversion import (
     run_conversion,
 )
 from rocm10_samples_compat.cuda_root import CudaRoot
-from rocm10_samples_compat.hipify import HipifyResult
+from rocm10_samples_compat.hipify import HipifyError, HipifyResult
 from rocm10_samples_compat.process import ToolResult
+from rocm10_samples_compat.redirects import DEFAULT_REDIRECTS
 
 
 def _write(path: Path, text: str) -> Path:
@@ -113,6 +114,92 @@ class RunConversionTests(unittest.TestCase):
 
         self.assertTrue(result.requirements["features"])
         self.assertFalse((self.root / "CMakeLists.txt").exists())
+
+
+class FlatSampleModeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.input = self.root / "sample"
+        self.preprocessed = self.root / "preprocessed"
+        self.hipified = self.root / "hipified"
+        self.adapted = self.root / "adapted"
+        self.common = self.root / "common"
+        _write(self.input / "main.cu", "original\n")
+        _write(
+            self.preprocessed / "main.cu",
+            "#include <helper_cuda.h>\n"
+            "#include <cuda_runtime.h>\n"
+            "int main() { return 0; }\n",
+        )
+        self.cuda_root = CudaRoot(
+            path=self.root / "cuda",
+            version=12090,
+            version_string="12.9",
+            synthetic=False,
+            detection="test",
+        )
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def _request(self, hipify: object, *, stop: bool = True) -> ConversionRequest:
+        return ConversionRequest(
+            input_root=self.input,
+            preprocessed=self.preprocessed,
+            hipified=self.hipified,
+            adapted=self.adapted,
+            overlay=packaged_overlay(),
+            cuda_root=self.cuda_root,
+            units=(TranslationUnit(Path("main.cu")),),
+            temp_dir=self.root / "tmp",
+            hipify=hipify,  # type: ignore[arg-type]
+            redirects=DEFAULT_REDIRECTS,
+            require_remaining_redirects=True,
+            recursive=False,
+            extra_defines=("CUDART_VERSION=12090",),
+            include_dirs=(self.common, packaged_overlay()),
+            clang_args=("-include", "parse_support.h", "-fgpu-rdc"),
+            standalone_headers=False,
+            cuda_version_define=False,
+            inspect_residuals=False,
+            stop_on_hipify_error=stop,
+        )
+
+    def test_flat_mode_supplies_global_options_and_explicit_redirects(self) -> None:
+        captured: dict[str, object] = {}
+
+        def fake(source: Path, output: Path, **kwargs: object) -> HipifyResult:
+            captured.update(kwargs)
+            return _fake_hipify(source, output)
+
+        result = run_conversion(self._request(fake))
+
+        extra_args = captured["extra_args"]
+        self.assertIn("-DCUDART_VERSION=12090", extra_args)  # type: ignore[operator]
+        self.assertEqual(extra_args.count("-DCUDART_VERSION=12090"), 1)  # type: ignore[union-attr]
+        self.assertEqual(
+            captured["clang_args"], ("-include", "parse_support.h", "-fgpu-rdc")
+        )
+        self.assertEqual(result.redirects, DEFAULT_REDIRECTS)
+        self.assertFalse((self.adapted / "nested").exists())
+        self.assertEqual(result.state.translated_units, 1)
+
+    def test_hipify_failure_can_stop_before_the_rule_stage(self) -> None:
+        def failing(source: Path, output: Path, **kwargs: object) -> HipifyResult:
+            raise HipifyError("translation failed")
+
+        with self.assertRaisesRegex(HipifyError, "translation failed"):
+            run_conversion(self._request(failing))
+
+    def test_hipify_failure_is_recorded_when_the_caller_wants_to_continue(self) -> None:
+        def failing(source: Path, output: Path, **kwargs: object) -> HipifyResult:
+            raise HipifyError("translation failed")
+
+        result = run_conversion(self._request(failing, stop=False))
+
+        self.assertTrue(any(issue.kind == "hipify-failure" for issue in result.state.issues))
+        self.assertTrue((self.adapted / "main.cu").is_file())
 
 
 if __name__ == "__main__":
