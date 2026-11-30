@@ -13,8 +13,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rocm10_samples_compat.checkout import Checkout
 from rocm10_samples_compat.pipeline import (
     StageError,
+    _build_command,
     _copy_data_dirs,
     _copy_module_objects,
     _run,
@@ -25,6 +27,8 @@ from rocm10_samples_compat.spec import ModuleObject, SampleSpec
 def _spec(
     data_dirs: tuple[str, ...] = (),
     module_objects: tuple[ModuleObject, ...] = (),
+    extra_flags: tuple[str, ...] = (),
+    all_device_architectures: bool = False,
 ) -> SampleSpec:
     return SampleSpec(
         name="demo",
@@ -38,8 +42,57 @@ def _spec(
         data_dirs=data_dirs,
         separable_compilation=False,
         module_objects=module_objects,
+        extra_flags=extra_flags,
+        all_device_architectures=all_device_architectures,
         notes="",
     )
+
+
+def _checkout(root: Path) -> Checkout:
+    return Checkout(root=root, commit="0" * 40, tag="v12.9")
+
+
+def _command(spec: SampleSpec, architectures: tuple[str, ...] = ("gfx1201",)) -> list[str]:
+    with tempfile.TemporaryDirectory() as root:
+        root_path = Path(root)
+        return _build_command(
+            spec,
+            checkout=_checkout(root_path / "checkout"),
+            arch="gfx1201",
+            architectures=architectures,
+            adapted=root_path / "adapted",
+            sources=["demo.cu"],
+            binary=root_path / "demo",
+        )
+
+
+class BuildCommandTests(unittest.TestCase):
+    def test_default_build_targets_one_architecture_and_adds_no_flags(self) -> None:
+        command = _command(_spec(), ("gfx1201", "gfx1036"))
+        self.assertEqual(
+            [item for item in command if item.startswith("--offload-arch=")],
+            ["--offload-arch=gfx1201"],
+        )
+        self.assertNotIn("-fwrapv", command)
+
+    def test_all_device_architectures_builds_a_fat_binary(self) -> None:
+        command = _command(
+            _spec(all_device_architectures=True), ("gfx1201", "gfx1036")
+        )
+        self.assertEqual(
+            [item for item in command if item.startswith("--offload-arch=")],
+            ["--offload-arch=gfx1201", "--offload-arch=gfx1036"],
+        )
+
+    def test_extra_flags_reach_the_hipcc_command_line(self) -> None:
+        command = _command(_spec(extra_flags=("-fwrapv",)))
+        self.assertIn("-fwrapv", command)
+        # One argv token per flag: no entry may be split or reordered.
+        self.assertEqual(command.count("-fwrapv"), 1)
+
+    def test_extra_flags_precede_the_include_paths(self) -> None:
+        command = _command(_spec(extra_flags=("-fwrapv",)))
+        self.assertLess(command.index("-fwrapv"), command.index("-I"))
 
 
 class DataDirTests(unittest.TestCase):

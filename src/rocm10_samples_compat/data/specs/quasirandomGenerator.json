@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "name": "quasirandomGenerator",
+  "path": "5_Domain_Specific/quasirandomGenerator",
+  "sources": [
+    "quasirandomGenerator.cpp",
+    "quasirandomGenerator_gold.cpp",
+    "quasirandomGenerator_kernel.cu"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 600
+  },
+  "c3": {
+    "mode": "exit-status"
+  },
+  "notes": "Sobol generator plus inverse CND, each compared against the CPU gold implementation with an L1-norm threshold of 1e-6. There is no success string, so C3 is that comparison via the exit status."
+}

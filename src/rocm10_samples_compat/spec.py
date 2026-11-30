@@ -62,6 +62,8 @@ class SampleSpec:
     data_dirs: tuple[str, ...]
     separable_compilation: bool
     module_objects: tuple[ModuleObject, ...]
+    extra_flags: tuple[str, ...]
+    all_device_architectures: bool
     notes: str
 
     def as_dict(self) -> dict[str, object]:
@@ -75,6 +77,8 @@ class SampleSpec:
             "data_dirs": list(self.data_dirs),
             "separable_compilation": self.separable_compilation,
             "module_objects": [obj.as_dict() for obj in self.module_objects],
+            "extra_flags": list(self.extra_flags),
+            "all_device_architectures": self.all_device_architectures,
             "c3_mode": self.c3_mode,
             "c3_marker": self.c3_marker,
             "notes": self.notes,
@@ -180,6 +184,28 @@ def _validate(name: str, data: dict[str, object]) -> SampleSpec:
                 )
         module_objects.append(ModuleObject(source=source, output=output))
 
+    raw_flags = data.get("build", {}).get("extra_flags", [])
+    if not isinstance(raw_flags, list):
+        raise SpecError(f"{name}: build.extra_flags must be a list")
+    extra_flags: list[str] = []
+    for flag in raw_flags:
+        # One argv token each: a spec must not be able to smuggle a second
+        # argument, an environment assignment or a shell metacharacter into the
+        # hipcc command line.
+        if not isinstance(flag, str) or not flag.startswith("-") or any(
+            character.isspace() for character in flag
+        ):
+            raise SpecError(
+                f"{name}: build.extra_flags entry {flag!r} must be a single flag starting with '-'"
+            )
+        extra_flags.append(flag)
+
+    all_device_architectures = data.get("build", {}).get(
+        "all_device_architectures", False
+    )
+    if not isinstance(all_device_architectures, bool):
+        raise SpecError(f"{name}: build.all_device_architectures must be a boolean")
+
     notes = data.get("notes", "")
     if not isinstance(notes, str):
         raise SpecError(f"{name}: notes must be a string")
@@ -196,5 +222,7 @@ def _validate(name: str, data: dict[str, object]) -> SampleSpec:
         data_dirs=tuple(data_dirs),
         separable_compilation=separable_compilation,
         module_objects=tuple(module_objects),
+        extra_flags=tuple(extra_flags),
+        all_device_architectures=all_device_architectures,
         notes=notes,
     )

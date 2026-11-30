@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "name": "BlackScholes",
+  "path": "5_Domain_Specific/BlackScholes",
+  "sources": [
+    "BlackScholes.cu",
+    "BlackScholes_gold.cpp"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 600
+  },
+  "c3": {
+    "mode": "marker",
+    "marker": "Test passed"
+  },
+  "notes": "Domain sample with a CPU gold implementation: 4,000,000 options x 512 iterations, then an L1-norm comparison against the CPU result. Prints 'Test passed' only when L1norm <= 1e-6."
+}

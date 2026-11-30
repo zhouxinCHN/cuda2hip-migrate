@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "name": "alignedTypes",
+  "path": "6_Performance/alignedTypes",
+  "sources": [
+    "alignedTypes.cu"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 300
+  },
+  "c3": {
+    "mode": "marker",
+    "marker": "Test passed"
+  },
+  "notes": "Runs six aligned/misaligned vector-type kernels and counts failures; prints 'Test passed' only when the failure count is zero."
+}

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "simpleMultiCopy",
+  "path": "0_Introduction/simpleMultiCopy",
+  "sources": [
+    "simpleMultiCopy.cu"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 300
+  },
+  "c3": {
+    "mode": "exit-status"
+  },
+  "notes": "Overlaps H2D, kernel and D2H across four streams and verifies the output through its own test(); C3 is that check via the exit status."
+}

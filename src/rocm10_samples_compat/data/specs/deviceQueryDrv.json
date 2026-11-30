@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "name": "deviceQueryDrv",
+  "path": "1_Utilities/deviceQueryDrv",
+  "sources": [
+    "deviceQueryDrv.cpp"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 120
+  },
+  "c3": {
+    "mode": "marker",
+    "marker": "Result = PASS"
+  },
+  "notes": "Driver-API device query built only against the CUDA driver API (cuda.h). C3 is the sample's own 'Result = PASS'. It is blocked at C1: the sample reads the two layered-texture layer-count attributes (CU_DEVICE_ATTRIBUTE_MAXIMUM_TEXTURE1D_LAYERED_LAYERS and CU_DEVICE_ATTRIBUTE_MAXIMUM_TEXTURE2D_LAYERED_LAYERS), HIPIFY reports both as unsupported in HIP, and HIP has no driver attribute for them: hipDeviceGetAttribute returns 0 for hipDeviceAttributeMaxTexture1DLayered/2DLayered, the values only exist in hipDeviceProp_t.maxTexture1DLayered[1]/maxTexture2DLayered[2] (8192 each on gfx1201)."
+}

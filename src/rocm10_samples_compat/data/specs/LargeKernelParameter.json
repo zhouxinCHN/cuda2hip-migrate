@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "name": "LargeKernelParameter",
+  "path": "6_Performance/LargeKernelParameter",
+  "sources": [
+    "LargeKernelParameter.cu"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 600
+  },
+  "c3": {
+    "mode": "marker",
+    "marker": "Test passed!"
+  },
+  "notes": "Passes a 32 KB kernel argument block plus a constant-memory overflow buffer and checks both kernels against the expected sum; prints 'Test passed!' only when both match. Then benchmarks 1000 launches of each."
+}

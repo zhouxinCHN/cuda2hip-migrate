@@ -283,6 +283,7 @@ a sample may use a profiler session without using any Common helper.
 | `HIP-BUILTIN-TYPES-001` | post-HIPIFY | `#include <builtin_types.h>` → `#include <hip/hip_vector_types.h>`; the CUDA header is CUDA-only and HIPIFY leaves it |
 | `HIP-WARP-VOTE-MASK-001` | post-HIPIFY | cast the mask argument of `__any_sync`/`__all_sync`/`__ballot_sync` to `unsigned long long`; HIP's templates `static_assert` a 64-bit mask type and CUDA's is 32-bit |
 | `HIP-PTX-INTRINSIC-001` | post-HIPIFY | closed table of PTX idioms with an exact HIP intrinsic; currently `asm("mov.u32 %0, %%laneid;" : "=r"(x))` → `x = __lane_id()` |
+| `HIP-GRID-CONSTANT-001` | post-HIPIFY | remove the `__grid_constant__` kernel-parameter qualifier; HIP rejects the token and HIP kernel arguments are already read-only in the kernarg segment |
 
 Rules are pure `str -> (str, changes)` functions, skip comments/strings/literals,
 and must be idempotent. The pre-HIPIFY redirect fires for every P0 and P1 sample
@@ -291,7 +292,8 @@ except `vectorAddDrv`, which includes only `helper_cuda_drvapi.h`;
 with a CUDA profiler session; `HIP-CUDART-CB-001` fires once for
 `simpleCudaGraphs`, `HIP-BUILTIN-TYPES-001` once for `vectorAddDrv`,
 `HIP-WARP-VOTE-MASK-001` four times (three kernels) for `simpleVoteIntrinsics`,
-and `HIP-PTX-INTRINSIC-001` once for `inlinePTX`.
+`HIP-PTX-INTRINSIC-001` once for `inlinePTX`, `HIP-GRID-CONSTANT-001` twice for
+`LargeKernelParameter`, and `HIP-CUDART-CB-001` twice more for `simpleCallback`.
 
 ### `HIP-PTX-INTRINSIC-001`
 
@@ -386,6 +388,20 @@ needed them:
   with `nvcc -fatbin`, HIP needs a code object, and `output` is the file name the
   **sample** looks for (e.g. `vectorAdd_kernel64.fatbin`), not a format. Nothing
   is renamed or patched.
+- `build.extra_flags` — extra hipcc flags, one argv token each, for a measured
+  reason recorded in the spec's `notes`. Two exist today: `-fopenmp` for
+  `cudaOpenMP` (ROCm's clang ships `omp.h` and `libgomp`, so no system OpenMP
+  package is involved) and `-fwrapv` for `simpleOccupancy` (the sample's own
+  checker evaluates `i*i` in 32-bit `int`, signed-overflow UB that the clang
+  host compiler folds differently from the value it prints; g++/nvcc does not,
+  so the flag restores what the CUDA build computed).
+- `build.all_device_architectures` — emit one `--offload-arch` per architecture
+  `rocminfo` enumerates instead of only the target. Needed by the two samples
+  that launch on **every** device they find (`simpleCallback`, `cudaOpenMP`):
+  with a single-architecture binary the second GPU's launch fails with
+  `hipErrorInvalidKernelFile` (218) and the sample reads stale data. This is the
+  same requirement as CUDA's `CMAKE_CUDA_ARCHITECTURES` list. `--arch` on the
+  command line overrides it and stays single-target.
 
 ## Failure classification
 
@@ -413,6 +429,13 @@ reproduction in `docs/evidence/p1-batch-rocm10-gfx1201.md`:
 | `sdkFindFilePath: file <*.fatbin> not found!` | Driver API samples load a module image at run time; declare it in `build.module_objects` (`hipcc --genco`), do not look for a fatbin pipeline |
 | hipify: `no matching function for call to 'printf'` | hipify's HIP-mode re-parse lost the host libc declarations; needs the `parse_support.h` forced include |
 | hipify: `'cufft.h' file not found` | the CUDA math headers are not installed; this is not a translation failure |
+| `error: unknown type name '__grid_constant__'` | CUDA kernel-parameter qualifier with no HIP equivalent; route with `HIP-GRID-CONSTANT-001` |
+| device assert message printed, then `HSA_STATUS_ERROR_EXCEPTION` and SIGABRT (-6) | HIP aborts the process instead of returning `hipErrorAssert`; no route, record the gap |
+| `use of undeclared identifier 'cudaLimitPersistingL2CacheSize'` or `'cudaCtxResetPersistingL2Cache'` | HIP has the access-policy window but no persisting-L2 limit or reset; no route |
+| hipify: `'CU_DEVICE_ATTRIBUTE_..._LAYERED_LAYERS' is unsupported in 'HIP'`, then a C1 error | HIPIFY knows it cannot map the attribute and leaves it; HIP has no layered layer-count attribute (`hipDeviceGetAttribute` returns 0) |
+| a sample reports failure with a message whose printed `expected` and `actual` are equal | signed-overflow UB in the sample's own host checker; verify with g++ vs clang at `-O2`, then `build.extra_flags: ["-fwrapv"]` |
+| second GPU's launch returns 218 (`hipErrorInvalidKernelFile`) and results look uninitialised | the binary has no code object for that device; `build.all_device_architectures: true` |
+| hipify: `use of undeclared identifier '<helper>'` inside a redirected overlay header | the helper is missing from the overlay's parse branch; add it to both branches with the contract test |
 
 ## Evidence requirements
 
@@ -478,19 +501,53 @@ The target's wavefront is 32 lanes (`warpSize == 32` on `gfx1201`). That is what
 makes `HIP-WARP-VOTE-MASK-001` faithful here, and it must be re-measured before
 any evidence that relies on the rule is extended to another architecture.
 
+P2 batch on the same target — 20 planned members, 19 with specs and executed,
+`simpleMPI` skipped (no MPI implementation or launcher on the target):
+
+| Sample | C1 | C2 | C3 | Status |
+|---|---|---|---|---|
+| clock | PASS | PASS | PASS (exit status) | hipify-direct |
+| cudaOpenMP | PASS | PASS | PASS (own `correctResult`) | `-fopenmp`, `-fgpu-rdc`, fat binary |
+| fp16ScalarProduct | PASS | PASS | PASS (`&&&& fp16ScalarProduct PASSED`) | rule-fixed |
+| simpleAssert | PASS | FAIL | — | blocked C2: device assert aborts the process |
+| simpleAttributes | FAIL | — | — | blocked C1: no persisting-L2 limit or reset in HIP |
+| simpleCallback | PASS | PASS | PASS (own per-workload flag) | `HIP-CUDART-CB-001`: 2, fat binary |
+| simpleMultiCopy | PASS | PASS | PASS (own `test()`) | rule-fixed |
+| simpleOccupancy | PASS | PASS | PASS (`Test PASSED`) | `-fwrapv` |
+| simplePrintf | PASS | PASS | PASS (exit status) | rule-fixed |
+| simpleTemplates | PASS | PASS | PASS (`Test Results: 0 Failures`) | rule-fixed |
+| simpleZeroCopy | PASS | PASS | PASS (exit status, norm check) | rule-fixed |
+| template | PASS | PASS | PASS (exit status, `compareData`) | rule-fixed |
+| deviceQueryDrv | FAIL | — | — | blocked C1: layered layer-count attributes |
+| topologyQuery | PASS | PASS | PASS (exit status) | rule-fixed |
+| StreamPriorities | PASS | PASS | PASS (exit status) | rule-fixed |
+| BlackScholes | PASS | PASS | PASS (`Test passed`) | rule-fixed |
+| quasirandomGenerator | PASS | PASS | PASS (exit status, L1 norm) | rule-fixed |
+| LargeKernelParameter | PASS | PASS | PASS (`Test passed!`) | `HIP-GRID-CONSTANT-001`: 2 |
+| alignedTypes | PASS | PASS | PASS (`Test passed`) | rule-fixed |
+| simpleMPI | — | — | — | skipped: no MPI, no launcher |
+
+`run-batch --batch P2_remaining_basic` exits 1 (three blocked members, one
+skipped). Four C3s are exit status without a self-check (`clock`, `simplePrintf`,
+`topologyQuery`, `StreamPriorities`); the rest carry the sample's own comparison.
+See `docs/evidence/p2-batch-rocm10-gfx1201.md`.
+
 ## Next action
 
-P0 is complete on the target, P1 is measured, and the generic converter is a
-tested developer preview. Automatic CMake configuration, response-file expansion
+P0, P1 and P2 are measured on the target, and the generic converter is a tested
+developer preview. Automatic CMake configuration, response-file expansion
 and output-root temporary containment are implemented and measured; the
 converter still stops at source conversion. Before expanding either:
 
-1. Decide the three remaining P1 blockers. Two of them need one sample-level
-   source change each (a texture descriptor line; a pitch-alignment constant plus
-   `-batch=5`), so the open question is policy — whether a reviewed, exact-match
-   source adaptation is an allowed mechanism and where it is recorded — not
-   technical. `cdpSimplePrint` has no route and should stay recorded as a
-   capability gap.
+1. Decide the five remaining blockers. Three need a decision, not code:
+   the two P1 texture samples need one sample-level source change each (a texture
+   descriptor line; a pitch-alignment constant plus `-batch=5`), so the open
+   question is policy — whether a reviewed, exact-match source adaptation is an
+   allowed mechanism and where it is recorded — and `simpleMPI` needs both an MPI
+   installation (a target-environment change) and a launcher in the run stage
+   (`mpirun` in front of the binary), which the spec format does not model.
+   `cdpSimplePrint`, `simpleAssert`, `simpleAttributes` and `deviceQueryDrv` have
+   no route and stay recorded as capability gaps.
 2. Exercise `convert` on real multi-target projects with generated or provided
    `compile_commands.json`; generic, stable rules should be promoted to HIPIFY.
 3. The target machine is a container; see

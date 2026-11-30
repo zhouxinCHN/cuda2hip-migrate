@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "name": "simpleCallback",
+  "path": "0_Introduction/simpleCallback",
+  "sources": [
+    "simpleCallback.cu",
+    "multithreading.cpp"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 300
+  },
+  "c3": {
+    "mode": "exit-status"
+  },
+  "notes": "Eight heterogeneous workloads float between CPU threads and two GPUs; success is the sample's own verification of every result, reported through the exit status. This is the only P2 sample that launches on every device it enumerates, so the spec asks for a code object per installed architecture (gfx1201 and the gfx1036 iGPU). With a single-architecture binary the iGPU launches fail with hipErrorInvalidKernelFile and the sample reports Failure while the discrete GPU's workloads pass.",
+  "build": {
+    "all_device_architectures": true
+  }
+}

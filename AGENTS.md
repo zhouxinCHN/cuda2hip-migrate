@@ -36,8 +36,8 @@ Primary deliverable:   skills
   directory: `.tmp/<unit>/hipify`, `.tmp/<unit>/tmpdir` and
   `.tmp/<unit>/cmake-build`, with `TMPDIR/TMP/TEMP` set for direct child
   processes. Sample hipcc/run stages use `.tmp/<sample>/`.
-- Docker-target verification: 167 tests, 166 passing, including real HIPIFY +
-  hipcc for `vectorAdd`, an include-directory CUDA header, and an
+- Docker-target verification: 188 tests, 184 passing and 3 skipped, including
+  real HIPIFY + hipcc for `vectorAdd`, an include-directory CUDA header, and an
   auto-configured CMake CUDA project. The one error is
   `test_cuda_12_9_official_syntax`, which reads `/home/mark/cuda-12.9/include`;
   on the target the CUDA 12.9 root is `/usr/local/cuda-12.9`. It is unrelated
@@ -68,6 +68,29 @@ Primary deliverable:   skills
   `mov.u32 %0, %%laneid;` → `__lane_id()`), and `build.module_objects`
   (Driver-API samples get their module image from `hipcc --genco`, placed in the
   run directory under the name the sample looks for).
+- **P2 has been run on the target.** 19 of the batch's 20 members have specs and
+  were executed; `simpleMPI` is skipped (no MPI implementation and no launcher on
+  the target). Sixteen reach C3; three are blocked (`simpleAssert` at C2,
+  `simpleAttributes` and `deviceQueryDrv` at C1). `run-batch --batch
+  P2_remaining_basic` exits 1. Four of the sixteen rest on exit status only
+  (`clock`, `simplePrintf`, `topologyQuery`, `StreamPriorities`). See
+  `docs/evidence/p2-batch-rocm10-gfx1201.md`.
+- P2 added one rule and two spec capabilities: `HIP-GRID-CONSTANT-001` (HIP
+  rejects `__grid_constant__`; HIP kernel arguments are already read-only in the
+  kernarg segment, so the qualifier is removed), `build.extra_flags`
+  (`-fopenmp` for `cudaOpenMP`, `-fwrapv` for `simpleOccupancy`, whose own host
+  checker hits signed-overflow UB that clang folds differently from g++/nvcc),
+  and `build.all_device_architectures` (multi-device samples need a code object
+  per enumerated GPU; otherwise the second device's launch fails with
+  `hipErrorInvalidKernelFile`). The overlay's driver helper also gained
+  `getCudaAttribute` and `_ConvertSMVer2CoresDRV` in both branches.
+- The remaining blockers are capability gaps, not mapping gaps: `simpleAssert`
+  aborts the process instead of returning `hipErrorAssert`; `simpleAttributes`
+  needs `cudaLimitPersistingL2CacheSize` and `cudaCtxResetPersistingL2Cache`,
+  which HIP does not have (the device does report 8 MB of persisting L2);
+  `deviceQueryDrv` needs the layered-texture layer-count attributes, which HIP
+  exposes only in `hipDeviceProp_t`. `simpleMPI` needs an MPI installation and a
+  launcher in the run stage.
 - The remaining P1 blockers are not HIPIFY mapping gaps: `cdpSimplePrint` needs
   device-side launch, which HIP does not have and no flag enables;
   `convolutionFFT2D` describes a linear texture larger than its allocation and
@@ -94,6 +117,7 @@ make list
 make verify                 # pinned checkout check
 make run-p0                 # P0 batch, writes artifacts/<sample>/evidence.json
 python3 -m rocm10_samples_compat run-batch --batch P1_semantics_and_business
+python3 -m rocm10_samples_compat run-batch --batch P2_remaining_basic
 python3 -m rocm10_samples_compat convert --input DIR --output DIR
 ./scripts/fetch_cuda_samples.sh
 ./scripts/check_rocm10.sh
@@ -124,11 +148,16 @@ acceptance. Remaining before expanding its scope:
    sample-level source change (one texture descriptor line; one pitch-alignment
    constant plus `-batch=5`), and whether that is allowed — and by which
    mechanism — is a policy question, not a technical one. `cdpSimplePrint` has
-   no route. Do not infer support for the other 173 samples.
-3. Review the development plan's stage table and workload estimates against
-   the now-measured ROCm 10.0.0 target, the P1 results and generic-conversion
-   scope.
-4. Formal development (engineering structure, contribution process, version
+   no route. Do not infer support for the other 153 samples.
+3. Decide `simpleMPI`. It needs two things that are not code: an MPI
+   installation in the target image (a recorded environment change) and a
+   launcher in the run stage (`mpirun` in front of the binary), which the spec
+   format does not model. `simpleAssert`, `simpleAttributes` and `deviceQueryDrv`
+   are recorded capability gaps with no route and need no decision.
+4. Review the development plan's stage table and workload estimates against
+   the now-measured ROCm 10.0.0 target, the P1 and P2 results and
+   generic-conversion scope.
+5. Formal development (engineering structure, contribution process, version
    control, CI, distribution) belongs to the new repository, not this one.
 
 Do not add automatic builds, C1/C2/C3 claims or CMakeLists rewriting to

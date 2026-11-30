@@ -138,6 +138,41 @@ not have; `convolutionFFT2D` and `NV12toBGRandResize` violate texture limits wit
 values the sample hardcodes for a CUDA device. See
 [docs/evidence/p1-batch-rocm10-gfx1201.md](docs/evidence/p1-batch-rocm10-gfx1201.md).
 
+## P2 batch result
+
+Same target environment. 19 of the batch's 20 members have specs and were
+executed; `simpleMPI` is skipped, because the target has neither an MPI
+implementation nor a launcher.
+
+| Sample | C1 | C2 | C3 | Status | Blocked at |
+|---|---|---|---|---|---|
+| clock | PASS | PASS | PASS (exit status) | hipify-direct | — |
+| cudaOpenMP | PASS | PASS | PASS | `-fopenmp`, `-fgpu-rdc`, fat binary | — |
+| fp16ScalarProduct | PASS | PASS | PASS | rule-fixed | — |
+| simpleAssert | PASS | FAIL | — | blocked | C2 |
+| simpleAttributes | FAIL | — | — | blocked | C1 |
+| simpleCallback | PASS | PASS | PASS | `HIP-CUDART-CB-001`, fat binary | — |
+| simpleMultiCopy | PASS | PASS | PASS | rule-fixed | — |
+| simpleOccupancy | PASS | PASS | PASS | `-fwrapv` | — |
+| simplePrintf | PASS | PASS | PASS (exit status) | rule-fixed | — |
+| simpleTemplates | PASS | PASS | PASS | rule-fixed | — |
+| simpleZeroCopy | PASS | PASS | PASS (exit status) | rule-fixed | — |
+| template | PASS | PASS | PASS (exit status) | rule-fixed | — |
+| deviceQueryDrv | FAIL | — | — | blocked | C1 |
+| topologyQuery | PASS | PASS | PASS (exit status) | rule-fixed | — |
+| StreamPriorities | PASS | PASS | PASS (exit status) | rule-fixed | — |
+| BlackScholes | PASS | PASS | PASS | rule-fixed | — |
+| quasirandomGenerator | PASS | PASS | PASS (exit status) | rule-fixed | — |
+| LargeKernelParameter | PASS | PASS | PASS | `HIP-GRID-CONSTANT-001` | — |
+| alignedTypes | PASS | PASS | PASS | rule-fixed | — |
+| simpleMPI | — | — | — | skipped | no MPI, no launcher |
+
+Three remain blocked: `simpleAssert` trips a device assert, which aborts the
+process instead of returning `hipErrorAssert`; `simpleAttributes` needs two
+persisting-L2 calls HIP does not have; `deviceQueryDrv` needs the layered-texture
+layer counts, which HIP exposes only in device properties. See
+[docs/evidence/p2-batch-rocm10-gfx1201.md](docs/evidence/p2-batch-rocm10-gfx1201.md).
+
 ## Pinned sample manifest
 
 All **188** v12.9 C++ samples are recorded in:
@@ -216,7 +251,7 @@ P6_deferred_platform         14
 
 ## What is not implemented
 
-- sample adaptations beyond the P0 and P1 specs;
+- sample adaptations beyond the P0, P1 and P2 specs (`simpleMPI` has none);
 - automatic project build integration or CMakeLists rewriting for `convert`;
 - per-target variants when one source file has incompatible compile options;
 - Common helper overlay coverage beyond the P0/P1 surface (`nvrtc_helper.h` and
@@ -248,9 +283,14 @@ Requested machines:
 - Six of the nine P1 samples reach C3; `simpleCudaGraphs` rests on exit status
   only. The other three stay blocked at the recorded stage and are not support
   claims.
+- Sixteen of the nineteen executed P2 samples reach C3; four of them (`clock`,
+  `simplePrintf`, `topologyQuery`, `StreamPriorities`) rest on exit status only.
+  Three are blocked and `simpleMPI` is skipped — none of them is a support
+  claim.
 - `HIP-WARP-VOTE-MASK-001` is measured on `gfx1201` only, where the wavefront is
   32 lanes (`warpSize == 32`). It is not claimed for 64-lane CDNA targets.
-- Do not claim support for all 188 samples.
+- Do not claim support for all 188 samples: P0, P1 and P2 together cover 35
+  samples, and not all of them pass.
 - Do not reuse v12.0 patches or results as v12.9 evidence.
 - Do not introduce v13.5 samples into this baseline.
 - No license has been selected for the standalone repository.

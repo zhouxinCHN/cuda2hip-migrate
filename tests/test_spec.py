@@ -11,6 +11,9 @@ from rocm10_samples_compat.spec import ADAPTATION_DEFINES, SpecError, load_spec,
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1] / "src" / "rocm10_samples_compat"
 OVERLAY_HEADER = PACKAGE_ROOT / "overlay" / "rocm10_compat" / "helper_cuda.h"
+DRIVER_OVERLAY_HEADER = (
+    PACKAGE_ROOT / "overlay" / "rocm10_compat" / "helper_cuda_drvapi.h"
+)
 
 
 class SpecTests(unittest.TestCase):
@@ -120,6 +123,93 @@ class SpecTests(unittest.TestCase):
         self.assertEqual(obj.output, "vectorAdd_kernel64.fatbin")
         self.assertNotIn(obj.source, spec.sources)
 
+    def test_extra_flags_must_be_single_flags(self) -> None:
+        from rocm10_samples_compat.spec import _validate
+
+        base = {
+            "schema_version": 1,
+            "name": "demo",
+            "path": "0_Introduction/demo",
+            "sources": ["demo.cu"],
+            "c3": {"mode": "exit-status"},
+        }
+        ok = _validate("demo", {**base, "build": {"extra_flags": ["-fwrapv"]}})
+        self.assertEqual(ok.extra_flags, ("-fwrapv",))
+        self.assertEqual(_validate("demo", base).extra_flags, ())
+
+        bad_builds = (
+            {"extra_flags": "-fwrapv"},
+            {"extra_flags": ["fwrapv"]},
+            {"extra_flags": ["-DNAME=two words"]},
+            {"extra_flags": [""]},
+            {"extra_flags": [1]},
+        )
+        for build in bad_builds:
+            with self.subTest(build=build):
+                with self.assertRaises(SpecError):
+                    _validate("demo", {**base, "build": build})
+
+    def test_all_device_architectures_must_be_boolean(self) -> None:
+        from rocm10_samples_compat.spec import _validate
+
+        base = {
+            "schema_version": 1,
+            "name": "demo",
+            "path": "0_Introduction/demo",
+            "sources": ["demo.cu"],
+            "c3": {"mode": "exit-status"},
+        }
+        self.assertFalse(_validate("demo", base).all_device_architectures)
+        self.assertTrue(
+            _validate(
+                "demo", {**base, "build": {"all_device_architectures": True}}
+            ).all_device_architectures
+        )
+        with self.assertRaises(SpecError):
+            _validate("demo", {**base, "build": {"all_device_architectures": "all"}})
+
+    def test_p2_samples_have_specs(self) -> None:
+        expected = {
+            "clock",
+            "fp16ScalarProduct",
+            "simpleAssert",
+            "simpleAttributes",
+            "simpleCallback",
+            "simpleMultiCopy",
+            "simpleOccupancy",
+            "simplePrintf",
+            "simpleTemplates",
+            "simpleZeroCopy",
+            "template",
+            "deviceQueryDrv",
+            "topologyQuery",
+            "StreamPriorities",
+            "BlackScholes",
+            "quasirandomGenerator",
+            "LargeKernelParameter",
+            "alignedTypes",
+            "cudaOpenMP",
+        }
+        self.assertTrue(expected.issubset(set(spec_names())))
+
+    def test_p2_build_capabilities_are_declared_where_measured(self) -> None:
+        self.assertIn("-fwrapv", load_spec("simpleOccupancy").extra_flags)
+        self.assertIn("-fopenmp", load_spec("cudaOpenMP").extra_flags)
+        # Every other packaged spec keeps the default build: both capabilities
+        # are opt-in and their reason is recorded per sample.
+        with_flags = {"simpleOccupancy", "cudaOpenMP"}
+        for name in spec_names():
+            if name in with_flags:
+                continue
+            self.assertEqual(load_spec(name).extra_flags, (), name)
+        multi_device = {"simpleCallback", "cudaOpenMP"}
+        for name in multi_device:
+            self.assertTrue(load_spec(name).all_device_architectures, name)
+        for name in spec_names():
+            if name in multi_device:
+                continue
+            self.assertFalse(load_spec(name).all_device_architectures, name)
+
     def test_adaptation_define_pins_cuda_baseline(self) -> None:
         self.assertIn("CUDART_VERSION=12090", ADAPTATION_DEFINES)
 
@@ -155,7 +245,7 @@ class OverlayContractTests(unittest.TestCase):
         cls.parse_branch = cls.text.split("#else  // hipify-clang parse")[1].split(
             "#endif  // __HIPCC__"
         )[0]
-        cls.build_branch = cls.text.split("#if defined(__HIPCC__)", 2)[2]
+        cls.build_branch = cls.text.split("#if defined(__HIPCC__)", 2)[-1]
 
     @classmethod
     def _signatures(cls, fragment: str) -> dict[str, tuple[str, list[str]]]:
@@ -232,6 +322,47 @@ class OverlayContractTests(unittest.TestCase):
     def test_overlay_directory_contains_the_header(self) -> None:
         header = overlay_directory() / "rocm10_compat" / "helper_cuda.h"
         self.assertTrue(header.is_file())
+
+
+class DriverOverlayContractTests(OverlayContractTests):
+    """Same contract for the driver-API helper, measured against two samples.
+
+    deviceQueryDrv is the first sample that reads device attributes through
+    ``getCudaAttribute`` and computes SM cores through
+    ``_ConvertSMVer2CoresDRV``; both names have to exist in the parse branch or
+    hipify-clang stops with "use of undeclared identifier" before the build
+    ever runs.
+    """
+
+    EXPECTED_ARITY = {
+        "rocm10DrvCheckCudaErrors": 3,
+        "getCudaAttribute": 3,
+        "_ConvertSMVer2CoresDRV": 2,
+        "gpuDeviceInitDRV": 2,
+        "gpuGetMaxGflopsDeviceIdDRV": 0,
+        "findCudaDeviceDRV": 2,
+        "findFatbinPath": 4,
+    }
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = DRIVER_OVERLAY_HEADER.read_text(encoding="utf-8")
+        cls.parse_branch = cls.text.split("#else  // hipify-clang parse")[1].split(
+            "#endif  // __HIPCC__"
+        )[0]
+        cls.build_branch = cls.text.split("#if defined(__HIPCC__)", 2)[-1]
+
+    def test_hipfft_error_names_are_covered(self) -> None:
+        self.skipTest("hipFFT error names belong to the runtime helper header")
+
+    def test_check_is_generic_in_both_branches(self) -> None:
+        self.skipTest("the driver helper has no check() wrapper")
+
+    def test_host_only_transitive_include_is_mirrored(self) -> None:
+        self.skipTest("the driver helper includes helper_string.h once, outside branches")
+
+    def test_overlay_directory_contains_the_header(self) -> None:
+        self.assertTrue(DRIVER_OVERLAY_HEADER.is_file())
 
 
 if __name__ == "__main__":

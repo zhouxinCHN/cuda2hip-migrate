@@ -9,6 +9,7 @@ from rocm10_samples_compat.rules import (
     builtin_types,
     cublas,
     cudart_cb,
+    grid_constant,
     hostmalloc,
     profiler,
     ptx_intrinsics,
@@ -169,6 +170,53 @@ class CudartCbRuleTests(unittest.TestCase):
         self.assertEqual(changes, [])
 
 
+class GridConstantRuleTests(unittest.TestCase):
+    def test_removes_parameter_qualifier(self) -> None:
+        text = "__global__ void k(__grid_constant__ const param_t p) {}\n"
+        updated, changes = grid_constant.apply(text)
+        self.assertEqual(updated, "__global__ void k(const param_t p) {}\n")
+        self.assertEqual(len(changes), 1)
+        self.assertEqual(changes[0].rule_id, grid_constant.RULE_ID)
+        self.assertEqual(changes[0].line, 1)
+        self.assertEqual(changes[0].before, "__grid_constant__")
+
+    def test_removes_every_occurrence(self) -> None:
+        text = (
+            "__global__ void a(__grid_constant__ const A p) {}\n"
+            "__global__ void b(__grid_constant__ const B p) {}\n"
+        )
+        updated, changes = grid_constant.apply(text)
+        self.assertEqual(
+            updated,
+            "__global__ void a(const A p) {}\n__global__ void b(const B p) {}\n",
+        )
+        self.assertEqual([change.line for change in changes], [1, 2])
+
+    def test_keeps_prefixed_identifiers(self) -> None:
+        text = "int __grid_constant___x = 0;\nvoid f(__grid_constant__builtin *p);\n"
+        updated, changes = grid_constant.apply(text)
+        self.assertEqual(updated, text)
+        self.assertEqual(changes, [])
+
+    def test_ignores_comment_string_and_qualified_name(self) -> None:
+        text = (
+            "// __grid_constant__ const T p\n"
+            'const char *doc = "__grid_constant__ const T p";\n'
+            "/* __grid_constant__ const T p */\n"
+            "void ns::__grid_constant__();\n"
+        )
+        updated, changes = grid_constant.apply(text)
+        self.assertEqual(updated, text)
+        self.assertEqual(changes, [])
+
+    def test_is_idempotent(self) -> None:
+        text = "__global__ void k(__grid_constant__ const param_t p) {}\n"
+        once, _ = grid_constant.apply(text)
+        twice, changes = grid_constant.apply(once)
+        self.assertEqual(once, twice)
+        self.assertEqual(changes, [])
+
+
 class PtxIntrinsicRuleTests(unittest.TestCase):
     def test_rewrites_laneid_idiom(self) -> None:
         text = (
@@ -298,6 +346,7 @@ class RegistryTests(unittest.TestCase):
                 builtin_types.RULE_ID,
                 cublas.RULE_ID,
                 cudart_cb.RULE_ID,
+                grid_constant.RULE_ID,
                 hostmalloc.RULE_ID,
                 profiler.RULE_ID,
                 ptx_intrinsics.RULE_ID,

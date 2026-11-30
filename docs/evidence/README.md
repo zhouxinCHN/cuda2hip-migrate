@@ -23,8 +23,11 @@ Acceptance evidence:
 
 - `p0-baseline-rocm10-gfx1201.md` — the six P0 samples, all at C3 on the target
   environment;
-- `p1-batch-rocm10-gfx1201.md` — the nine P1 samples: three at C3, six blocked,
+- `p1-batch-rocm10-gfx1201.md` — the nine P1 samples: six at C3, three blocked,
   with the ROCm-side findings and their minimal reproductions;
+- `p2-batch-rocm10-gfx1201.md` — the twenty P2 samples: nineteen executed
+  (sixteen at C3, three blocked) and `simpleMPI` skipped, with the measured
+  findings for each blocked sample;
 - `p0-baseline-rocm7.2.4-gfx1100.md` — the earlier interim run, archived. Do not
   quote it as a current result.
 

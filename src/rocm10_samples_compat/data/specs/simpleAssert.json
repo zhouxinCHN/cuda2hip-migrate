@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "name": "simpleAssert",
+  "path": "0_Introduction/simpleAssert",
+  "sources": [
+    "simpleAssert.cu"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 120
+  },
+  "c3": {
+    "mode": "marker",
+    "marker": "completed, returned OK"
+  },
+  "notes": "The sample deliberately trips a device assert and requires hipDeviceSynchronize to return hipErrorAssert; it prints OK only when that error came back. HIP prints the assertion message but then aborts the process (SIGABRT, HSA_STATUS_ERROR_EXCEPTION), so the runtime can never report hipErrorAssert to the caller: the assert fires, the error contract does not hold."
+}

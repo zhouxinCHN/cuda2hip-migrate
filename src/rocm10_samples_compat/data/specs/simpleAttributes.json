@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "simpleAttributes",
+  "path": "0_Introduction/simpleAttributes",
+  "sources": [
+    "simpleAttributes.cu"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 180
+  },
+  "c3": {
+    "mode": "exit-status"
+  },
+  "notes": "Persisting-L2 access-policy window sample. HIP 7.15 exposes the access-policy window itself (hipAccessPolicyWindow, hipStreamSetAttribute) and reports persistingL2CacheMaxSize = 8 MB on gfx1201, so the feature is visible, but two calls have no HIP counterpart at all: cudaLimitPersistingL2CacheSize (hipLimit_t has no persisting size, and hipDeviceSetLimit rejects unknown limits with hipErrorUnsupportedLimit) and cudaCtxResetPersistingL2Cache. HIPIFY leaves both identifiers alone and the build stops at C1. The sample also exits EXIT_WAIVED (2) when a device reports no persisting L2, so a no-op substitute would not make it pass either."
+}

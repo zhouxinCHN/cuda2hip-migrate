@@ -5,9 +5,11 @@
 // sample calls disappear with it.
 //
 // Surface provided here, measured against vectorAddDrv (the first sample that
-// includes this header):
+// includes this header) and deviceQueryDrv (the first sample that reads device
+// attributes through it):
 //   checkCudaErrors (driver-API status codes)
 //   gpuDeviceInitDRV / gpuGetMaxGflopsDeviceIdDRV / findCudaDeviceDRV
+//   getCudaAttribute / _ConvertSMVer2CoresDRV
 //   findFatbinPath
 //
 // Everything is written against the HIP driver API directly: HIPIFY rewrites the
@@ -16,10 +18,10 @@
 // selection in `#ifdef __cuda_cuda_h__`; here the split is __HIPCC__ instead,
 // which is the same branch structure helper_cuda.h uses.
 //
-// Not provided: ftoi(), _ConvertSMVer2CoresDRV(), findIntegratedGPUDrv() and the
-// architecture-name helpers. No migrated sample calls them yet, and a sample
-// that does must fail at C1 with a missing-symbol error rather than be silently
-// mis-adapted. Extend this file only with a test and evidence.
+// Not provided: ftoi(), findIntegratedGPUDrv() and the architecture-name
+// helpers. No migrated sample calls them yet, and a sample that does must fail
+// at C1 with a missing-symbol error rather than be silently mis-adapted. Extend
+// this file only with a test and evidence.
 
 #ifndef ROCM10_COMPAT_HELPER_CUDA_DRVAPI_H_
 #define ROCM10_COMPAT_HELPER_CUDA_DRVAPI_H_
@@ -93,6 +95,12 @@ inline int rocm10DrvSMVer2Cores(int major, int minor) {
 
   // Same fallback as upstream, including the previous entry's value.
   return nGpuArchCoresPerSM[index - 1 < 0 ? 0 : index - 1].Cores;
+}
+
+// The name the samples call. Upstream exposes the same table under this
+// spelling; keeping the name means the sample source is unchanged.
+inline int _ConvertSMVer2CoresDRV(int major, int minor) {
+  return rocm10DrvSMVer2Cores(major, minor);
 }
 
 // General GPU device initialisation; honours -device=N / --device=N.
@@ -280,6 +288,14 @@ inline void rocm10DrvCheckCudaErrors(T err, const char *file, int line);
 #ifndef checkCudaErrors
 #define checkCudaErrors(err) rocm10DrvCheckCudaErrors((err), __FILE__, __LINE__)
 #endif
+
+// The attribute enum is `CUdevice_attribute` in the CUDA parse and
+// `hipDeviceAttribute_t` in the re-parse of the translated output; both convert
+// implicitly to the underlying integer type, so one declaration covers both.
+template <class T>
+inline void getCudaAttribute(T *attribute, int device_attribute, int device);
+
+inline int _ConvertSMVer2CoresDRV(int major, int minor);
 
 // hipDevice_t / CUdevice are both `int`, so these declarations work in the CUDA
 // parse and in the re-parse of the translated output.

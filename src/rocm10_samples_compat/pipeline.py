@@ -203,12 +203,52 @@ def _apply_rules(hipified: Path, adapted: Path) -> list[RuleChange]:
     return changes
 
 
+def _build_command(
+    spec: SampleSpec,
+    *,
+    checkout: Checkout,
+    arch: str,
+    architectures: tuple[str, ...],
+    adapted: Path,
+    sources: list[str],
+    binary: Path,
+) -> list[str]:
+    """Return the hipcc command line for one sample build."""
+    # A multi-device sample launches on every device it enumerates, so its binary
+    # must carry a code object per device architecture; otherwise the launch on a
+    # device whose ISA is absent fails (hipErrorInvalidKernelFile) and the sample
+    # reads stale results. Everything else builds for the target architecture
+    # only, which is what the recorded evidence is for.
+    build_architectures = architectures if spec.all_device_architectures else (arch,)
+
+    return [
+        "hipcc",
+        "-O3",
+        "-std=c++17",
+        *[f"--offload-arch={value}" for value in build_architectures],
+        *(("-fgpu-rdc",) if spec.separable_compilation else ()),
+        *[f"-D{define}" for define in ADAPTATION_DEFINES],
+        *spec.extra_flags,
+        "-I",
+        str(checkout.common),
+        "-I",
+        str(overlay_directory()),
+        "-I",
+        str(adapted),
+        *sources,
+        "-o",
+        str(binary),
+        *[f"-l{library}" for library in spec.libraries],
+    ]
+
+
 def _build(
     adapted: Path,
     *,
     spec: SampleSpec,
     checkout: Checkout,
     arch: str,
+    architectures: tuple[str, ...],
     work: Path,
     temp_root: Path,
 ) -> tuple[list[str], Path, str]:
@@ -222,24 +262,15 @@ def _build(
         raise StageError("build", "C1", f"adapted tree is missing source(s): {missing}")
 
     binary = work / spec.name
-    command = [
-        "hipcc",
-        "-O3",
-        "-std=c++17",
-        f"--offload-arch={arch}",
-        *(("-fgpu-rdc",) if spec.separable_compilation else ()),
-        *[f"-D{define}" for define in ADAPTATION_DEFINES],
-        "-I",
-        str(checkout.common),
-        "-I",
-        str(overlay_directory()),
-        "-I",
-        str(adapted),
-        *sources,
-        "-o",
-        str(binary),
-        *[f"-l{library}" for library in spec.libraries],
-    ]
+    command = _build_command(
+        spec,
+        checkout=checkout,
+        arch=arch,
+        architectures=architectures,
+        adapted=adapted,
+        sources=sources,
+        binary=binary,
+    )
     result = run_logged(
         command,
         cwd=adapted,
@@ -419,7 +450,10 @@ def run_sample(
         raise StageError("workspace", "C1", str(error)) from error
 
     cuda_root = resolve_cuda_root(work)
-    reported_arch = arch or environment.primary_gfx_architecture()
+    reported_architectures = environment.gfx_architectures()
+    reported_arch = arch or (
+        reported_architectures[0] if reported_architectures else None
+    )
     if not reported_arch:
         raise StageError("build", "C1", "rocminfo reported no gfx architecture")
     evidence: dict[str, object] = {
@@ -518,6 +552,10 @@ def run_sample(
             spec=spec,
             checkout=checkout,
             arch=reported_arch,
+            # An explicit --arch is a deliberate override and stays the only
+            # target; otherwise a multi-device spec builds for every enumerated
+            # architecture.
+            architectures=(reported_arch,) if arch else reported_architectures,
             work=work,
             temp_root=sample_temp,
         )

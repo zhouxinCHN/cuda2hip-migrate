@@ -51,11 +51,15 @@ Implemented:
   `build.separable_compilation` for `-fgpu-rdc`;
 - P1 rules `HIP-CUDART-CB-001`, `HIP-BUILTIN-TYPES-001`,
   `HIP-WARP-VOTE-MASK-001` and `HIP-PTX-INTRINSIC-001`;
+- P2 rule `HIP-GRID-CONSTANT-001` and spec capabilities `build.extra_flags`
+  (`-fopenmp`, `-fwrapv`) and `build.all_device_architectures` (a code object per
+  enumerated GPU for multi-device samples);
 - `build.module_objects`: a spec declares the device code object a Driver-API
   sample loads, the pipeline builds it with `hipcc --genco` and places it in the
   run directory under the name the sample looks for;
-- P0 baseline evidence on ROCm 10.0.0 / `gfx1201` (target, all six at C3), and
-  the P1 batch evidence on the same target (three at C3, six blocked);
+- P0 baseline evidence on ROCm 10.0.0 / `gfx1201` (target, all six at C3), the
+  P1 batch evidence on the same target (six at C3, three blocked), and the P2
+  batch evidence (sixteen at C3, three blocked, one skipped);
 - project-level `convert` developer preview for arbitrary source trees:
   recursive layout, optional explicit compile database, automatic CMake
   configuration when a root `CMakeLists.txt` exists, response-file expansion,
@@ -65,14 +69,16 @@ Implemented:
   `<output>/.tmp/<project>/{cmake-build,hipify,tmpdir}`; sample acceptance uses
   `<artifacts>/.tmp/<sample>/{hipify,hipcc,run}`. HIPIFY gets both `--temp-dir`
   and `TMPDIR`, and child CMake/hipcc/run processes inherit `TMPDIR/TMP/TEMP`;
-- Docker-target verification: 167 tests, including real HIPIFY + hipcc
-  integration tests for `vectorAdd`, an include-directory CUDA header and an
-  auto-configured CMake CUDA project, plus the P0 and P1 batch regressions.
+- Docker-target verification: 188 tests (184 pass, 3 skipped, one pre-existing
+  environment error), including real HIPIFY + hipcc integration tests for
+  `vectorAdd`, an include-directory CUDA header and an auto-configured CMake CUDA
+  project, plus the P0, P1 and P2 batch regressions.
 
 Not implemented:
 
 - golden numeric comparison (no NVIDIA driver on the validation host);
-- sample specs beyond P0 and P1;
+- sample specs beyond P0, P1 and P2 (19 of the 20 P2 members; `simpleMPI` has
+  none);
 - overlay coverage beyond the P0/P1 helper surface;
 - automatic project builds, CMakeLists rewriting or support claims in the
   generic `convert` command.
@@ -239,6 +245,46 @@ installed, and `HIP-PROFILER-ROCTX-001` keeps the instrumentation contract (see
     one, and `build.module_objects` names the output as the sample expects
     (`vectorAdd_kernel64.fatbin`).
 
+## 5c. Measured pipeline facts (ROCm 10.0.0 / gfx1201, added after P2)
+
+24. A HIP device assert is fatal. `simpleAssert` trips an assert in four
+    threads: the message prints, then the HSA queue raises
+    `HSA_STATUS_ERROR_EXCEPTION`, the process gets SIGABRT (-6) and
+    `hipDeviceSynchronize` never returns. `hipErrorAssert` exists in the headers
+    but the sample can never observe it. Tried without change:
+    `HIP_LAUNCH_BLOCKING=1`, `AMD_SERIALIZE_KERNEL=3`, `HSA_ENABLE_SDMA=0`.
+25. HIP has the persisting-L2 **window** but not the limit or the reset:
+    `hipAccessPolicyWindow` and `hipStreamSetAttribute` exist, `gfx1201` reports
+    `persistingL2CacheMaxSize = 8388608`, but `hipLimit_t` has no persisting size
+    (unknown limits return `hipErrorUnsupportedLimit`) and there is no
+    `hipCtxResetPersistingL2Cache`. `simpleAttributes` therefore stops at C1, and
+    it would not take its own waive path, so a no-op substitute would fake a
+    pass.
+26. HIP exposes layered-texture layer counts only in `hipDeviceProp_t`
+    (`maxTexture1DLayered = {16384, 8192}`, `maxTexture2DLayered = {16384, 16384,
+    8192}`). `hipDeviceAttributeMaxTexture1DLayered/2DLayered` return **0** from
+    `hipDeviceGetAttribute`, and HIPIFY marks the CUDA layer-count attributes as
+    unsupported. `deviceQueryDrv` stops at C1 on exactly those two.
+27. A multi-device sample needs a code object per enumerated GPU. Built for
+    `gfx1201` alone, a launch on the `gfx1036` iGPU fails with
+    `hipErrorInvalidKernelFile` (218) and the sample reads stale buffers.
+    `build.all_device_architectures` emits one `--offload-arch` per rocminfo
+    architecture (CUDA's equivalent is its `CMAKE_CUDA_ARCHITECTURES` list).
+28. A sample's own host-side check can be defeated by signed-overflow UB, not
+    by HIP: `simpleOccupancy` compares `array[i] != i * i` for `i < 1,000,000` in
+    32-bit `int`. clang (hipcc's host compiler) folds the comparison against the
+    64-bit value and prints the truncated one, so it reports
+    `element 65536 expected 0 actual 0 / Test failed`; g++ at `-O2`/`-O3` passes.
+    `-fwrapv` restores the CUDA build's behaviour.
+29. HIP rejects `__grid_constant__` outright ("unknown type name"). HIP kernel
+    arguments are copied once into the kernarg segment and read-only there, so
+    removing the qualifier is faithful; `LargeKernelParameter` then passes,
+    including its 32 KB parameter path.
+30. OpenMP needs no package: ROCm's clang ships `omp.h` and `libgomp.so`, so
+    `-fopenmp` builds `cudaOpenMP`. MPI has no such fallback: neither `mpicc`,
+    `mpirun` nor `mpi.h` is present, so `simpleMPI` is skipped and needs a
+    decision.
+
 ## 6. Baseline batches
 
 P0 (all six at C3 on the target; `run-batch` exits 0):
@@ -273,6 +319,33 @@ vectorAddDrv    C3 (build.module_objects: hipcc --genco code object)
 
 See `docs/evidence/p1-batch-rocm10-gfx1201.md`.
 
+P2 remaining basic (batch exits 1 — three blocked, one skipped, sixteen at C3):
+
+```text
+clock                 C3 (exit status only)
+cudaOpenMP            C3 (own correctResult; -fopenmp, -fgpu-rdc, fat binary)
+fp16ScalarProduct     C3 (&&&& fp16ScalarProduct PASSED)
+simpleAssert          blocked C2 (device assert aborts the process)
+simpleAttributes      blocked C1 (no persisting-L2 limit or reset in HIP)
+simpleCallback        C3 (own success flag; HIP-CUDART-CB-001 x2, fat binary)
+simpleMultiCopy       C3 (own test())
+simpleOccupancy       C3 (Test PASSED; needs -fwrapv)
+simplePrintf          C3 (exit status only)
+simpleTemplates       C3 (Test Results: 0 Failures)
+simpleZeroCopy        C3 (own norm check)
+template              C3 (own compareData)
+deviceQueryDrv        blocked C1 (layered layer-count attributes)
+topologyQuery         C3 (exit status only)
+StreamPriorities      C3 (exit status only)
+BlackScholes          C3 (Test passed)
+quasirandomGenerator  C3 (own L1-norm check)
+LargeKernelParameter  C3 (Test passed!; HIP-GRID-CONSTANT-001 x2)
+alignedTypes          C3 (Test passed)
+simpleMPI             skipped (no MPI implementation, no launcher)
+```
+
+See `docs/evidence/p2-batch-rocm10-gfx1201.md`.
+
 ## 7. Machine resources
 
 Existing:
@@ -304,9 +377,10 @@ Done on the target machine:
 1. `make test` with the project-conversion suite and real integration test.
 2. `make verify` (pinned checkout).
 3. `make run-p0` on ROCm 10.0.0 / `gfx1201`.
-
 4. `make run-batch --batch P1_semantics_and_business` and `--batch P1_probes`
    on ROCm 10.0.0 / `gfx1201`; both exit 1 by design (blocked members).
+5. `run-batch --batch P2_remaining_basic` on ROCm 10.0.0 / `gfx1201`; exits 1 by
+   design (three blocked members, `simpleMPI` skipped).
 
 Remaining:
 
@@ -320,7 +394,9 @@ Remaining:
    rules into HIPIFY.
 3. Keep `convert` source-only: do not add C1/C2/C3 claims or automatic build
    rewriting without separate evidence.
-4. `test_cuda_12_9_official_syntax` reads `/home/mark/cuda-12.9/include`, which
+4. Decide `simpleMPI`: it needs an MPI installation (a recorded environment
+   change) and a launcher in the run stage, which the spec format does not model.
+5. `test_cuda_12_9_official_syntax` reads `/home/mark/cuda-12.9/include`, which
    does not exist here (the CUDA 12.9 root is `/usr/local/cuda-12.9`), so it
    errors on this host. It is unrelated to the migration work and was failing
    before P1.

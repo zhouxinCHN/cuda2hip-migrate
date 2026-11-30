@@ -100,6 +100,15 @@ def detected_rocm_version() -> str | None:
     return _rocm_version()
 
 
+def gfx_architectures() -> tuple[str, ...]:
+    """Return every distinct gfx architecture ``rocminfo`` enumerates.
+
+    The target host exposes a discrete ``gfx1201`` and an iGPU ``gfx1036``. The
+    order is rocminfo's agent order, so the first entry is the primary device.
+    """
+    return _gfx_architectures()
+
+
 def primary_gfx_architecture() -> str | None:
     """Return the first gfx architecture reported by ``rocminfo``.
 
