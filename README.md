@@ -27,6 +27,12 @@ an optional override. The converter produces HIP source, a migration report,
 change log and a generated CMake dependency target; it does not build, run or
 claim sample acceptance. See [docs/generic-conversion.md](docs/generic-conversion.md).
 
+The `verify` command closes the loop for a single standalone `.cu` file: it
+converts, builds with hipcc, runs and checks the result without requiring
+`case.json`, a CMake project or a sample spec. Its evidence records stage
+status, the verification strength (`verified`, `exit-status-only` or
+`build-only`) and any limitations; it does not assign C1/C2/C3.
+
 ## Quick start
 
 ```bash
@@ -70,6 +76,29 @@ success is not a build, runtime, numerical or support claim. The measured Docker
 verification is in
 [docs/evidence/generic-conversion-rocm10.md](docs/evidence/generic-conversion-rocm10.md).
 
+### Standalone source verification
+
+```bash
+PYTHONPATH=src python3 -m rocm10_samples_compat verify \
+  --input ./test.cu \
+  --output ./artifacts/verify \
+  --expect-stdout "PASS"
+```
+
+The input is one `.cu` file; sibling headers are staged with it. The source is
+routed and HIPIFIED by the same conversion core as `convert` and the sample
+pipeline, compiled with `hipcc`, run in `<output>/<case-id>/run`, and checked
+against the requested exit code and stdout markers. `--include`, `--define`,
+`--library`, `--flag` and `--run-arg` describe the build and run explicitly.
+`--compile-only` stops after a successful build. Evidence is written to
+`<output>/<case-id>/evidence.json` with the conversion change log beside it.
+
+Exit status is 0 for `passed`, 1 for `failed`, and 2 for `blocked` (the source
+could not be converted or built). A standalone case does not use C1/C2/C3:
+`verification_strength=verified` means a run observed every declared check,
+`exit-status-only` means only the process exit status was observed, and
+`build-only` means the build succeeded but no run was requested.
+
 ## Cross-version API analysis
 
 The v12.0/v12.9/v13.5 API and sample-change report is
@@ -89,6 +118,11 @@ rocm10-samples-compat list-batches [--json]
 rocm10-samples-compat list-samples --batch <batch> [--json]
 rocm10-samples-compat verify-checkout [--checkout DIR]
 rocm10-samples-compat list-specs [--json]
+rocm10-samples-compat verify --input FILE.cu [--output DIR] [--arch gfxNNNN]
+    [--cuda-root DIR] [--include DIR] [--define NAME[=VALUE]]
+    [--library NAME] [--flag FLAG] [--run-arg ARG] [--timeout SECONDS]
+    [--expect-exit CODE] [--expect-stdout TEXT] [--case-id ID]
+    [--compile-only] [--json]
 rocm10-samples-compat run-sample --sample <name> [--artifacts DIR] [--arch gfxNNNN]
 rocm10-samples-compat run-batch --batch <batch> [--artifacts DIR] [--arch gfxNNNN]
 ```
@@ -242,6 +276,7 @@ P6_deferred_platform         14
 |   |-- sample_case.py
 |   |-- source_case.py
 |   |-- spec.py
+|   |-- verify.py
 |   |-- workspace.py
 |   |-- data/cuda-samples-v12.9.json
 |   |-- data/specs/*.json

@@ -40,6 +40,7 @@ OVERALL_SKIPPED = "skipped"
 
 STRENGTH_SAMPLE_SELF_CHECK = "sample-self-check"
 STRENGTH_EXIT_STATUS_ONLY = "exit-status-only"
+STRENGTH_BUILD_ONLY = "build-only"
 STRENGTH_VERIFIED = "verified"
 
 StageStatus = Literal["passed", "failed", "blocked", "not-run"]

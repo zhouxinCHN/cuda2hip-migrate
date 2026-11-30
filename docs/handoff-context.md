@@ -67,6 +67,14 @@ Implemented:
   with no `case.json`, CMake project or compile database; optional include,
   define, library, build-flag, run-argument and expected-check values are
   explicit argv tokens supplied by the caller;
+- standalone verification loop in `verify.py` and the `verify --input` CLI:
+  one `.cu` file is staged with its sibling headers, converted by the shared
+  core, built with hipcc, run in `<output>/<case-id>/run`, and checked against
+  the declared exit code and stdout markers. Evidence records stage status,
+  semantic status, `verification_strength` (`verified`, `exit-status-only` or
+  `build-only`) and limitations; it deliberately assigns no C1/C2/C3 level;
+  `--compile-only` stops after a successful build, and exit status is 0 for
+  `passed`, 1 for `failed`, 2 for `blocked`;
 - shared source-conversion core in `conversion.py`: pre-HIPIFY routing,
   per-unit and standalone-header HIPIFY, deterministic rules, residual-CUDA
   inspection and requirement collection operate on a caller-supplied tree and
@@ -85,12 +93,13 @@ Implemented:
   `<output>/.tmp/<project>/{cmake-build,hipify,tmpdir}`; sample acceptance uses
   `<artifacts>/.tmp/<sample>/{hipify,hipcc,run}`. HIPIFY gets both `--temp-dir`
   and `TMPDIR`, and child CMake/hipcc/run processes inherit `TMPDIR/TMP/TEMP`;
-- Verification: the local suite is 219 tests with 4 environment skips; on the
+- Verification: the local suite is 228 tests with 5 environment skips; on the
   Docker target every test runs except the pre-existing
   `test_cuda_12_9_official_syntax` setup error (it reads
   `/home/mark/cuda-12.9/include`, while the target toolkit is
   `/usr/local/cuda-12.9`). Real HIPIFY + hipcc integration covers `vectorAdd`,
-  an include-directory CUDA header and an auto-configured CMake CUDA project.
+  an include-directory CUDA header, an auto-configured CMake CUDA project and
+  one standalone `.cu` through `verify_source_case`.
   P0, P1 and P2 remain at their recorded C1/C2/C3 results after the shared-core
   migration, and the converted sample trees are byte-identical to the earlier
   evidence runs.
@@ -402,6 +411,8 @@ Done on the target machine:
    on ROCm 10.0.0 / `gfx1201`; both exit 1 by design (blocked members).
 5. `run-batch --batch P2_remaining_basic` on ROCm 10.0.0 / `gfx1201`; exits 1 by
    design (three blocked members, `simpleMPI` skipped).
+6. `verify --input` on a standalone `.cu` file: conversion, hipcc build, run
+   and stdout check produce `verification_strength=verified` and exit 0.
 
 Remaining:
 

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from rocm10_samples_compat.cli import build_parser, main
+from rocm10_samples_compat.source_case import SourceCaseError
 from rocm10_samples_compat.spec import SpecError
 
 
@@ -167,6 +168,83 @@ class CliTests(unittest.TestCase):
         )
         self.assertFalse(disabled.auto_configure)
         self.assertEqual(disabled.configure_arg, ["-DFEATURE=ON"])
+
+
+class VerifyCommandTests(unittest.TestCase):
+    def test_verify_parser_defaults_to_an_artifacts_root(self) -> None:
+        args = build_parser().parse_args(["verify", "--input", "test.cu"])
+
+        self.assertEqual(args.input, Path("test.cu"))
+        self.assertEqual(args.output, Path("artifacts/verify"))
+        self.assertEqual(args.timeout, 300)
+        self.assertEqual(args.expect_exit, 0)
+        self.assertFalse(args.compile_only)
+
+    def test_verify_maps_explicit_options_to_the_source_case(self) -> None:
+        fake_run = SimpleNamespace(
+            status="passed",
+            exit_code=0,
+            evidence={"result": {"conversion_status": "passed"}},
+            evidence_path=Path("/tmp/evidence.json"),
+        )
+        output = io.StringIO()
+        with (
+            mock.patch(
+                "rocm10_samples_compat.cli.case_spec_from_source",
+                return_value=object(),
+            ) as source_case,
+            mock.patch(
+                "rocm10_samples_compat.cli.verify_source_case",
+                return_value=fake_run,
+            ) as verify,
+            redirect_stdout(output),
+        ):
+            code = main(
+                [
+                    "verify",
+                    "--input",
+                    "test.cu",
+                    "--output",
+                    "out",
+                    "--include",
+                    "include",
+                    "--define",
+                    "FEATURE=1",
+                    "--library",
+                    "m",
+                    "--flag=-O2",
+                    "--run-arg=--iterations=2",
+                    "--expect-stdout",
+                    "VERIFY PASS",
+                    "--case-id",
+                    "api-test",
+                    "--json",
+                ]
+            )
+        self.assertEqual(code, 0)
+        source_case.assert_called_once()
+        kwargs = source_case.call_args.kwargs
+        self.assertEqual(kwargs["case_id"], "api-test")
+        self.assertEqual(kwargs["defines"], ("FEATURE=1",))
+        self.assertEqual(kwargs["libraries"], ("m",))
+        self.assertEqual(kwargs["flags"], ("-O2",))
+        self.assertEqual(kwargs["run_args"], ("--iterations=2",))
+        self.assertEqual(kwargs["expected_stdout"], ("VERIFY PASS",))
+        verify.assert_called_once()
+        self.assertEqual(json.loads(output.getvalue())["result"]["conversion_status"], "passed")
+
+    def test_verify_reports_a_bad_source_as_an_input_error(self) -> None:
+        errors = io.StringIO()
+        with (
+            mock.patch(
+                "rocm10_samples_compat.cli.case_spec_from_source",
+                side_effect=SourceCaseError("source input must have a .cu suffix"),
+            ),
+            redirect_stderr(errors),
+        ):
+            code = main(["verify", "--input", "test.cpp"])
+        self.assertEqual(code, 1)
+        self.assertIn("must have a .cu suffix", errors.getvalue())
 
 
 if __name__ == "__main__":

@@ -29,7 +29,9 @@ from rocm10_samples_compat.project import (
     ProjectError,
     convert_project,
 )
+from rocm10_samples_compat.source_case import SourceCaseError, case_spec_from_source
 from rocm10_samples_compat.spec import SpecError, load_spec, spec_names
+from rocm10_samples_compat.verify import VerifyError, verify_source_case
 
 
 def _print_json(data: Any) -> None:
@@ -120,6 +122,69 @@ def build_parser() -> argparse.ArgumentParser:
     )
     convert_parser.add_argument("--json", action="store_true")
 
+    verify_parser = subparsers.add_parser(
+        "verify",
+        help="convert, build, run and check one standalone .cu file",
+    )
+    verify_parser.add_argument("--input", required=True, type=Path)
+    verify_parser.add_argument(
+        "--output",
+        default=Path("artifacts/verify"),
+        type=Path,
+        help="artifact root; the case gets <output>/<case-id>/",
+    )
+    verify_parser.add_argument("--arch", default=None, help="gfx target for --offload-arch")
+    verify_parser.add_argument("--cuda-root", default=None, type=Path)
+    verify_parser.add_argument(
+        "--include",
+        action="append",
+        default=[],
+        type=Path,
+        help="include directory (repeatable)",
+    )
+    verify_parser.add_argument(
+        "--define",
+        action="append",
+        default=[],
+        help="preprocessor define NAME or NAME=VALUE (repeatable)",
+    )
+    verify_parser.add_argument(
+        "--library",
+        action="append",
+        default=[],
+        help="library name without -l (repeatable)",
+    )
+    verify_parser.add_argument(
+        "--flag",
+        action="append",
+        default=[],
+        help="one hipcc compile/link flag; use --flag=-O2 for a leading dash (repeatable)",
+    )
+    verify_parser.add_argument(
+        "--run-arg",
+        action="append",
+        default=[],
+        help=(
+            "one program argument; use --run-arg=--flag for a leading dash "
+            "(repeatable)"
+        ),
+    )
+    verify_parser.add_argument("--timeout", default=300, type=int)
+    verify_parser.add_argument("--expect-exit", default=0, type=int)
+    verify_parser.add_argument(
+        "--expect-stdout",
+        action="append",
+        default=[],
+        help="stdout substring that must be present (repeatable)",
+    )
+    verify_parser.add_argument("--case-id", default=None)
+    verify_parser.add_argument(
+        "--compile-only",
+        action="store_true",
+        help="stop after a successful build; no run or run checks",
+    )
+    verify_parser.add_argument("--json", action="store_true")
+
     run_parser = subparsers.add_parser("run-sample", help="migrate, build and run one sample")
     run_parser.add_argument("--sample", required=True)
     run_parser.add_argument("--artifacts", default="artifacts")
@@ -207,6 +272,45 @@ def main(argv: list[str] | None = None) -> int:
             print(f"blocking issues: {report['blocking_issues']}")
             print(f"review issues: {report['review_issues']}")
         return outcome.exit_code
+
+    if args.command == "verify":
+        try:
+            case = case_spec_from_source(
+                args.input,
+                case_id=args.case_id,
+                include_dirs=tuple(args.include),
+                defines=tuple(args.define),
+                libraries=tuple(args.library),
+                flags=tuple(args.flag),
+                run_args=tuple(args.run_arg),
+                timeout_seconds=args.timeout,
+                expected_exit_code=args.expect_exit,
+                expected_stdout=tuple(args.expect_stdout),
+                compile_only=args.compile_only,
+            )
+            cuda_root = load_cuda_root(args.cuda_root) if args.cuda_root else None
+            run = verify_source_case(
+                case,
+                output_root=args.output,
+                arch=args.arch,
+                cuda_root=cuda_root,
+            )
+        except (SourceCaseError, VerifyError, CudaRootError, ToolError) as error:
+            print(f"ERROR: {error}", file=sys.stderr)
+            return 1
+
+        if args.json:
+            _print_json(run.evidence)
+        else:
+            result = run.evidence["result"]
+            print(f"status: {run.status}")
+            print(f"case: {run.case_id}")
+            print(f"conversion: {result['conversion_status']}")
+            print(f"build: {result['build_status']}")
+            print(f"run: {result['run_status']}")
+            print(f"checks: {len(result['checks'])}")
+            print(f"evidence: {run.evidence_path}")
+        return run.exit_code
 
     if args.command in ("show-manifest", "list-batches", "list-samples", "run-batch"):
         manifest, failure = _load_manifest_or_error()

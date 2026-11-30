@@ -37,6 +37,10 @@ python3 -m rocm10_samples_compat check-env --strict            # fails on non-ta
 python3 -m rocm10_samples_compat convert --input DIR --output DIR \
   [--cuda-root DIR] [--compile-commands FILE | --no-configure] \
   [--configure-arg ARG]
+python3 -m rocm10_samples_compat verify --input FILE.cu [--output DIR] \
+  [--include DIR] [--define NAME[=VALUE]] [--library NAME] [--flag FLAG] \
+  [--run-arg ARG] [--expect-exit CODE] [--expect-stdout TEXT] \
+  [--compile-only] [--json]
 ```
 
 `run-sample` and `run-batch` exit non-zero when any sample fails C3 or has no
@@ -47,6 +51,15 @@ automatically runs CMake configure into
 `<output>/.tmp/<project>/cmake-build` to obtain compile commands. Use
 `--no-configure` to force explicit tree mode; an existing
 `--compile-commands` database wins over configuration.
+
+`verify` is the standalone execution path for one `.cu` file: it stages the
+source with sibling headers, converts it with the shared core, builds with
+hipcc, runs in `<output>/<case-id>/run` and checks exit code and stdout
+markers. Evidence records stage and semantic status plus
+`verification_strength` (`verified`, `exit-status-only`, `build-only`) and
+does not assign C1/C2/C3. Exit status is 0 for `passed`, 1 for `failed`, 2 for
+`blocked` (conversion or build failure). `--compile-only` stops after a
+successful build.
 
 ## Pipelines
 
