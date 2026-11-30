@@ -289,6 +289,19 @@ def _run_samples(
             spec = load_spec(name)
         except SpecError as error:
             print(f"SKIP {name}: {error}", file=sys.stderr)
+            failures += 1
+            results.append(
+                {
+                    "sample": name,
+                    "status": "skipped",
+                    "reason": str(error),
+                    "c1": False,
+                    "c2": False,
+                    "c3": False,
+                    "blocked_at": "spec",
+                    "evidence": None,
+                }
+            )
             continue
         try:
             run = run_sample(  # type: ignore[arg-type]

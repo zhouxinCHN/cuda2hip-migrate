@@ -39,9 +39,10 @@ python3 -m rocm10_samples_compat convert --input DIR --output DIR \
   [--configure-arg ARG]
 ```
 
-`run-sample` and `run-batch` exit non-zero when any sample fails C3. `convert`
-converts source only and exits 2 on a blocking conversion issue; its success is
-not a build or support claim. With a root `CMakeLists.txt`, `convert`
+`run-sample` and `run-batch` exit non-zero when any sample fails C3 or has no
+spec (recorded as `status=skipped`, `blocked_at=spec`). A missing spec cannot
+produce a successful batch. `convert` converts source only and exits 2 on a
+blocking conversion issue; its success is not a build or support claim. With a root `CMakeLists.txt`, `convert`
 automatically runs CMake configure into
 `<output>/.tmp/<project>/cmake-build` to obtain compile commands. Use
 `--no-configure` to force explicit tree mode; an existing
