@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "name": "cdpSimplePrint",
+  "path": "3_CUDA_Features/cdpSimplePrint",
+  "sources": [
+    "cdpSimplePrint.cu"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 120
+  },
+  "c3": {
+    "mode": "exit-status"
+  },
+  "notes": "Probe sample: CUDA dynamic parallelism (device-side kernel launch and printf from the child grid). The upstream build enables separable compilation, so the spec sets build.separable_compilation and the pipeline passes -fgpu-rdc to both hipify-clang and hipcc. A C1 failure here records the device-side-launch capability gap, not a spec mistake. The sample has no aggregate verdict, so C3 can only ever be exit status.",
+  "build": {
+    "separable_compilation": true
+  }
+}

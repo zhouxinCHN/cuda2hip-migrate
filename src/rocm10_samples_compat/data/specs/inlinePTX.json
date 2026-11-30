@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "name": "inlinePTX",
+  "path": "2_Concepts_and_Techniques/inlinePTX",
+  "sources": ["inlinePTX.cu"],
+  "libraries": [],
+  "run": {"args": [], "timeout_seconds": 120},
+  "c3": {"mode": "marker", "marker": "Test Successful"},
+  "notes": "Probe sample: device code reads %laneid through inline PTX (asm(\"mov.u32 %0, %%laneid;\")). HIP's AMD backend does not execute PTX, so HIP-PTX-INTRINSIC-001 rewrites that one known idiom to __lane_id(); the sample source is unchanged. Faithful on a 32-lane wavefront (measured warpSize == 32 on gfx1201), which is also what the sample's own elemID % 32 reference assumes. Any other PTX in the source still stops at C1."
+}

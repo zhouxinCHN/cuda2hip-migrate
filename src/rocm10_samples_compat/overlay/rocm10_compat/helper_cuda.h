@@ -12,6 +12,13 @@
 //   gpuDeviceInit / gpuGetMaxGflopsDeviceId / findCudaDevice
 //   checkCudaCapabilities
 //
+// The real Common/helper_cuda.h also includes <helper_string.h>. That header is
+// host-only and CUDA-free, but samples rely on it transitively:
+// NV12toBGRandResize includes only helper_cuda.h and then calls
+// checkCmdLineFlag()/getCmdLineArgumentInt(). Replacing the header without
+// mirroring that include surface silently removed those declarations, so it is
+// reproduced here for both branches.
+//
 // Anything outside this surface is intentionally not provided: a sample that
 // needs more must fail at C1 with a clear missing-symbol error rather than be
 // silently mis-adapted. Extend this file only with a test and evidence.
@@ -28,6 +35,9 @@
 
 #include <hip/hip_runtime.h>
 
+// Host-only, CUDA-free: resolves from the pinned checkout's Common directory.
+#include <helper_string.h>
+
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -43,12 +53,16 @@
 // parse restores what the CUDA build gets. This branch is never compiled by
 // hipcc, so it cannot change the built binary.
 #include <algorithm>
+#include <helper_string.h>
 using std::max;
 using std::min;
 
-// The CUDA-side call sites pass cudaError_t, an unscoped enum, so an int
-// parameter accepts them. No body is needed for translation.
-inline void check(int result, const char *const func, const char *const file,
+// Upstream helper_cuda.h declares check() as a template, because a sample may
+// pass a library status code (cufftResult, cublasStatus_t, ...) as well as a
+// runtime error. The declaration has to stay generic for the re-parse of a
+// math-library sample; no body is needed for translation.
+template <typename T>
+inline void check(T result, const char *const func, const char *const file,
                   int const line);
 
 #define checkCudaErrors(val) check((val), #val, __FILE__, __LINE__)
@@ -67,12 +81,69 @@ inline bool checkCudaCapabilities(int major_version, int minor_version);
 #if defined(__HIPCC__)
 
 // Error checking -------------------------------------------------------------
+//
+// Upstream helper_cuda.h makes check() a template and looks the error name up
+// through a _cudaGetErrorEnum() overload per library, guarded by that library's
+// header guard. The CUDA build therefore accepts cufftResult (and friends) at
+// every call site that passes a library status. ConvolutionFFT2D is the first
+// sample here to do that: a hipError_t-only parameter rejects hipfftResult at
+// C1, so the overlay keeps the generic shape and adds the HIP overloads.
+//
+// Only the libraries a migrated sample actually links are covered. Adding a
+// new overload requires a sample that needs it and a test, the same rule the
+// rest of this file follows.
 
-inline void check(hipError_t result, char const *const func,
-                  const char *const file, int const line) {
-  if (result != hipSuccess) {
+static const char *rocm10GetErrorName(hipError_t error) {
+  return hipGetErrorName(error);
+}
+
+#ifdef HIPFFT_H_
+static const char *rocm10GetErrorName(hipfftResult error) {
+  switch (error) {
+    case HIPFFT_SUCCESS:
+      return "HIPFFT_SUCCESS";
+    case HIPFFT_INVALID_PLAN:
+      return "HIPFFT_INVALID_PLAN";
+    case HIPFFT_ALLOC_FAILED:
+      return "HIPFFT_ALLOC_FAILED";
+    case HIPFFT_INVALID_TYPE:
+      return "HIPFFT_INVALID_TYPE";
+    case HIPFFT_INVALID_VALUE:
+      return "HIPFFT_INVALID_VALUE";
+    case HIPFFT_INTERNAL_ERROR:
+      return "HIPFFT_INTERNAL_ERROR";
+    case HIPFFT_EXEC_FAILED:
+      return "HIPFFT_EXEC_FAILED";
+    case HIPFFT_SETUP_FAILED:
+      return "HIPFFT_SETUP_FAILED";
+    case HIPFFT_INVALID_SIZE:
+      return "HIPFFT_INVALID_SIZE";
+    case HIPFFT_UNALIGNED_DATA:
+      return "HIPFFT_UNALIGNED_DATA";
+    case HIPFFT_INCOMPLETE_PARAMETER_LIST:
+      return "HIPFFT_INCOMPLETE_PARAMETER_LIST";
+    case HIPFFT_INVALID_DEVICE:
+      return "HIPFFT_INVALID_DEVICE";
+    case HIPFFT_PARSE_ERROR:
+      return "HIPFFT_PARSE_ERROR";
+    case HIPFFT_NO_WORKSPACE:
+      return "HIPFFT_NO_WORKSPACE";
+    case HIPFFT_NOT_IMPLEMENTED:
+      return "HIPFFT_NOT_IMPLEMENTED";
+    case HIPFFT_NOT_SUPPORTED:
+      return "HIPFFT_NOT_SUPPORTED";
+  }
+  return "<unknown>";
+}
+#endif  // HIPFFT_H_
+
+template <typename T>
+inline void check(T result, char const *const func, const char *const file,
+                  int const line) {
+  if (result != 0) {
     fprintf(stderr, "HIP error at %s:%d code=%d(%s) \"%s\" \n", file, line,
-            static_cast<unsigned int>(result), hipGetErrorName(result), func);
+            static_cast<unsigned int>(result), rocm10GetErrorName(result),
+            func);
     fflush(stdout);
     fflush(stderr);
     exit(EXIT_FAILURE);

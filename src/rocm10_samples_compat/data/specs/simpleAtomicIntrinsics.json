@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "name": "simpleAtomicIntrinsics",
+  "path": "0_Introduction/simpleAtomicIntrinsics",
+  "sources": [
+    "simpleAtomicIntrinsics.cu",
+    "simpleAtomicIntrinsics_cpu.cpp"
+  ],
+  "libraries": [],
+  "run": {"args": [], "timeout_seconds": 120},
+  "c3": {"mode": "marker", "marker": "completed, returned OK"},
+  "notes": "First multi-source spec: the CUDA reference check is host-only code in simpleAtomicIntrinsics_cpu.cpp (computeGold), so hipcc compiles one .cu and one .cpp. C3 is the sample's own aggregate verdict; it reads ERROR! whenever any of the 11 atomic checks fails, so the marker is a real numeric check and not an exit status."
+}

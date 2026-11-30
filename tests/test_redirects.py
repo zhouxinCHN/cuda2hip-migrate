@@ -9,6 +9,7 @@ from rocm10_samples_compat.redirects import (
     Redirect,
     apply_redirects,
     matched_header,
+    remaining_redirect_headers,
     unmatched_redirects,
 )
 
@@ -72,8 +73,18 @@ class ApplyRedirectTests(unittest.TestCase):
 
 
 class UnmatchedRedirectTests(unittest.TestCase):
-    def test_reports_declared_but_unused_redirect(self) -> None:
+    def test_sample_without_any_helper_include_is_allowed(self) -> None:
+        """vectorAddDrv includes no helper_cuda.h; that is not a wiring failure."""
         missing = unmatched_redirects(["#include <stdio.h>\n"], DEFAULT_REDIRECTS)
+        self.assertEqual(missing, ())
+
+    def test_reports_declared_but_unused_redirect(self) -> None:
+        required = Redirect(
+            header="helper_cuda.h",
+            replacement="rocm10_compat/helper_cuda.h",
+            reason="test",
+        )
+        missing = unmatched_redirects(["#include <stdio.h>\n"], (required,))
         self.assertEqual([redirect.header for redirect in missing], ["helper_cuda.h"])
 
     def test_optional_redirect_may_stay_unmatched(self) -> None:
@@ -88,6 +99,17 @@ class UnmatchedRedirectTests(unittest.TestCase):
     def test_matched_across_files(self) -> None:
         texts = ["#include <stdio.h>\n", "#include <helper_cuda.h>\n"]
         self.assertEqual(unmatched_redirects(texts, (HELPER,)), ())
+
+    def test_header_left_after_rewriting_is_a_wiring_failure(self) -> None:
+        """A declared header still present after rewriting must stop the run."""
+        self.assertEqual(
+            remaining_redirect_headers(["#include <helper_cuda.h>\n"], DEFAULT_REDIRECTS),
+            ("helper_cuda.h",),
+        )
+
+    def test_rewritten_tree_has_no_remaining_header(self) -> None:
+        text, _ = apply_redirects("#include <helper_cuda.h>\n", DEFAULT_REDIRECTS)
+        self.assertEqual(remaining_redirect_headers([text], DEFAULT_REDIRECTS), ())
 
     def test_header_extraction(self) -> None:
         self.assertEqual(matched_header("#include <helper_cuda.h>"), "helper_cuda.h")

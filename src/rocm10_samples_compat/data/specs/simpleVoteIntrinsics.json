@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "name": "simpleVoteIntrinsics",
+  "path": "0_Introduction/simpleVoteIntrinsics",
+  "sources": ["simpleVoteIntrinsics.cu"],
+  "libraries": [],
+  "run": {"args": [], "timeout_seconds": 120},
+  "c3": {"mode": "marker", "marker": "\tOK"},
+  "notes": "Warp-vote semantics probe. The sample hardcodes warp_size = 32 on the host, launches 4x32 threads and votes with mask 0xffffffff, so its expectations are CUDA warp-32 expectations. The sample's own exit status is the aggregate verdict (any failed check makes it return EXIT_FAILURE); the marker records that the per-test verdict line really was printed. A C3 failure here is a warp-width semantic finding, not a build problem, and must not be resolved by editing the sample."
+}

@@ -36,6 +36,90 @@ class SpecTests(unittest.TestCase):
         with self.assertRaises(SpecError):
             load_spec("doesNotExist")
 
+    def test_data_dirs_must_stay_inside_the_sample(self) -> None:
+        from rocm10_samples_compat.spec import _validate
+
+        base = {
+            "schema_version": 1,
+            "name": "demo",
+            "path": "0_Introduction/demo",
+            "sources": ["demo.cu"],
+            "run": {"data_dirs": ["data"]},
+            "c3": {"mode": "exit-status"},
+        }
+        self.assertEqual(_validate("demo", base).data_dirs, ("data",))
+
+        for bad in ("/etc", "../outside", "data/../.."):
+            with self.subTest(bad=bad):
+                payload = {
+                    **base,
+                    "run": {"data_dirs": [bad]},
+                }
+                with self.assertRaises(SpecError):
+                    _validate("demo", payload)
+
+    def test_separable_compilation_must_be_boolean(self) -> None:
+        from rocm10_samples_compat.spec import _validate
+
+        base = {
+            "schema_version": 1,
+            "name": "demo",
+            "path": "0_Introduction/demo",
+            "sources": ["demo.cu"],
+            "c3": {"mode": "exit-status"},
+        }
+        self.assertFalse(_validate("demo", base).separable_compilation)
+        self.assertTrue(
+            _validate("demo", {**base, "build": {"separable_compilation": True}}).separable_compilation
+        )
+        with self.assertRaises(SpecError):
+            _validate("demo", {**base, "build": {"separable_compilation": "yes"}})
+
+    def test_module_objects_are_validated(self) -> None:
+        from rocm10_samples_compat.spec import _validate
+
+        base = {
+            "schema_version": 1,
+            "name": "demo",
+            "path": "0_Introduction/demo",
+            "sources": ["demo.cu"],
+            "c3": {"mode": "exit-status"},
+        }
+        ok = _validate(
+            "demo",
+            {
+                **base,
+                "build": {
+                    "module_objects": [{"source": "k.cu", "output": "k.fatbin"}]
+                },
+            },
+        )
+        self.assertEqual(len(ok.module_objects), 1)
+        self.assertEqual(ok.module_objects[0].source, "k.cu")
+        self.assertEqual(ok.module_objects[0].output, "k.fatbin")
+        self.assertEqual(_validate("demo", base).module_objects, ())
+
+        bad_builds = (
+            {"module_objects": "k.cu"},
+            {"module_objects": ["k.cu"]},
+            {"module_objects": [{"output": "k.fatbin"}]},
+            {"module_objects": [{"source": "k.cu"}]},
+            {"module_objects": [{"source": "k.cu", "output": "/tmp/k.fatbin"}]},
+            {"module_objects": [{"source": "../k.cu", "output": "k.fatbin"}]},
+        )
+        for build in bad_builds:
+            with self.subTest(build=build):
+                with self.assertRaises(SpecError):
+                    _validate("demo", {**base, "build": build})
+
+    def test_vector_add_drv_declares_its_code_object(self) -> None:
+        spec = load_spec("vectorAddDrv")
+        self.assertEqual(len(spec.module_objects), 1)
+        obj = spec.module_objects[0]
+        self.assertEqual(obj.source, "vectorAdd_kernel.cu")
+        self.assertEqual(obj.output, "vectorAdd_kernel64.fatbin")
+        self.assertNotIn(obj.source, spec.sources)
+
     def test_adaptation_define_pins_cuda_baseline(self) -> None:
         self.assertIn("CUDART_VERSION=12090", ADAPTATION_DEFINES)
 
@@ -104,12 +188,24 @@ class OverlayContractTests(unittest.TestCase):
             }
             self.assertEqual(arity, self.EXPECTED_ARITY)
 
-    def test_collector_type_difference_is_explicit(self) -> None:
-        """The documented difference must stay deliberate, not drift silently."""
+    def test_check_is_generic_in_both_branches(self) -> None:
+        """check() must accept library status codes, not only runtime errors.
+
+        Upstream helper_cuda.h makes it a template; a hipError_t-only parameter
+        rejects the cufftResult/hipfftResult a math-library sample passes.
+        """
         parse_params = self._signatures(self.parse_branch)["check"][1]
         build_params = self._signatures(self.build_branch)["check"][1]
-        self.assertTrue(parse_params[0].startswith("int result"))
-        self.assertTrue(build_params[0].startswith("hipError_t result"))
+        self.assertTrue(parse_params[0].startswith("T result"))
+        self.assertTrue(build_params[0].startswith("T result"))
+        self.assertIn("template <typename T>", self.parse_branch)
+        self.assertIn("template <typename T>", self.build_branch)
+
+    def test_hipfft_error_names_are_covered(self) -> None:
+        """The capacity the first math-library sample needs must be present."""
+        self.assertIn("#ifdef HIPFFT_H_", self.build_branch)
+        self.assertIn("rocm10GetErrorName(hipfftResult error)", self.build_branch)
+        self.assertIn("HIPFFT_SUCCESS", self.build_branch)
 
     def test_parse_branch_has_no_bodies(self) -> None:
         """A body in the parse branch would be compiled only by hipify-clang."""
@@ -118,6 +214,20 @@ class OverlayContractTests(unittest.TestCase):
     def test_hipcc_branch_is_guarded(self) -> None:
         self.assertTrue(self.text.count("#if defined(__HIPCC__)") >= 1)
         self.assertIn("checkCudaErrors", self.text)
+
+    def test_host_only_transitive_include_is_mirrored(self) -> None:
+        """The real helper_cuda.h includes <helper_string.h>; both branches must.
+
+        NV12toBGRandResize includes only helper_cuda.h and then calls
+        checkCmdLineFlag(), so dropping this include removes declarations the
+        sample uses.
+        """
+        include_branch = self.text.split("#if defined(__HIPCC__)", 1)[1].split(
+            "#else  // hipify-clang parse"
+        )[0]
+        self.assertEqual(self.text.count("#include <helper_string.h>"), 2)
+        self.assertIn("#include <helper_string.h>", include_branch)
+        self.assertIn("#include <helper_string.h>", self.parse_branch)
 
     def test_overlay_directory_contains_the_header(self) -> None:
         header = overlay_directory() / "rocm10_compat" / "helper_cuda.h"

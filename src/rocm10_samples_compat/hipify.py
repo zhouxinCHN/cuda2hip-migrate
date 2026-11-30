@@ -46,6 +46,7 @@ def hipify_source(
     include_dirs: tuple[Path, ...],
     local_headers: bool = False,
     extra_args: tuple[str, ...] = (),
+    clang_args: tuple[str, ...] = (),
     temp_dir: Path | None = None,
 ) -> HipifyResult:
     """Translate one CUDA source file into its HIP equivalent.
@@ -54,6 +55,10 @@ def hipify_source(
     checkout is never passed to this function.  When ``temp_dir`` is supplied,
     both hipify-clang's ``--temp-dir`` and the child's ``TMPDIR`` (plus the
     portable ``TMP``/``TEMP`` spellings) point inside the caller's output root.
+
+    ``clang_args`` are compiler arguments, appended after hipify-clang's ``--``
+    separator. They reach both of its passes: the parse of the CUDA input and
+    the re-parse of the HIP output.
     """
     executable = require_tool("hipify-clang")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -78,6 +83,9 @@ def hipify_source(
     for directory in include_dirs:
         command.extend(["-I", str(directory)])
     command.extend(extra_args)
+    if clang_args:
+        command.append("--")
+        command.extend(clang_args)
 
     result = run_logged(command, env=environment)
     text = result.output

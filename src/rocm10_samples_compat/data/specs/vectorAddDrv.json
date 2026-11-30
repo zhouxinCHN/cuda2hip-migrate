@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "name": "vectorAddDrv",
+  "path": "0_Introduction/vectorAddDrv",
+  "sources": ["vectorAddDrv.cpp"],
+  "libraries": [],
+  "run": {"args": [], "timeout_seconds": 120},
+  "build": {
+    "module_objects": [
+      {"source": "vectorAdd_kernel.cu", "output": "vectorAdd_kernel64.fatbin"}
+    ]
+  },
+  "c3": {"mode": "marker", "marker": "Result = PASS"},
+  "notes": "Probe sample: the host side is Driver API only (cuModuleLoadData/cuLaunchKernel) and it loads vectorAdd_kernel64.fatbin, which the CUDA build produces with nvcc -fatbin from vectorAdd_kernel.cu. HIP's hipModuleLoadData reads a code object, so build.module_objects declares the same source with hipcc --genco and the file name the sample looks for; the sample source is unchanged. C3 is the sample's own per-element comparison."
+}

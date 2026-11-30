@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "name": "NV12toBGRandResize",
+  "path": "5_Domain_Specific/NV12toBGRandResize",
+  "sources": [
+    "bgr_resize.cu",
+    "nv12_resize.cu",
+    "nv12_to_bgr_planar.cu",
+    "utils.cu",
+    "resize_convert_main.cpp"
+  ],
+  "libraries": [],
+  "run": {"args": [], "timeout_seconds": 600, "data_dirs": ["data"]},
+  "c3": {"mode": "exit-status"},
+  "notes": "Five sources, so this is the widest build in P1 so far. The default run (no arguments) looks up data/test1920x1080.nv12 through sdkFindFilePath, which searches ./ and ./data/ relative to the run directory, converts NV12 to planar BGR with texture and managed-memory paths and dumps the result into ./output/t1/. The sample has no reference image comparison and no aggregate verdict, so C3 is exit status only and is recorded as such; the dumped BGR output is not compared with anything."
+}

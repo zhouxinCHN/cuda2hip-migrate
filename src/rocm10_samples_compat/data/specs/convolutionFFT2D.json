@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "name": "convolutionFFT2D",
+  "path": "5_Domain_Specific/convolutionFFT2D",
+  "sources": [
+    "convolutionFFT2D.cu",
+    "convolutionFFT2D_gold.cpp",
+    "main.cpp"
+  ],
+  "libraries": ["hipfft"],
+  "run": {"args": [], "timeout_seconds": 300},
+  "c3": {"mode": "marker", "marker": "Test passed"},
+  "notes": "First math-library sample in P1: cuFFT must map to hipFFT (plan creation, exec, complex types, error codes) and the binary links -lhipfft. The sample convolves a synthetic image with three different FFT-based implementations and compares each against the CPU reference in convolutionFFT2D_gold.cpp, printing `Test Summary: N errors` and either `Test passed` or `Test failed!`, so C3 is a numeric comparison. Two of the three tests use the custom FFT kernels; the first uses cuFFT/hipFFT directly."
+}

@@ -40,6 +40,13 @@ class Redirect:
 
 
 #: Default routing for CUDA Samples v12.9 Common CUDA-coupled helpers.
+#:
+#: Both defaults are optional. A sample is allowed not to include a helper at
+#: all: vectorAddDrv is Driver-API only and includes no helper_cuda.h, so
+#: requiring every declared redirect to match would fail a correct sample. The
+#: wiring guarantee lives in :func:`remaining_redirect_headers` instead: after
+#: rewriting, a declared header must not still be present in the tree, which
+#: catches a redirect that silently stopped firing.
 DEFAULT_REDIRECTS: tuple[Redirect, ...] = (
     Redirect(
         header="helper_cuda.h",
@@ -48,6 +55,7 @@ DEFAULT_REDIRECTS: tuple[Redirect, ...] = (
             "HIPIFY maps helper_cuda.h to hip/hip_runtime_api.h and drops "
             "checkCudaErrors/findCudaDevice definitions"
         ),
+        optional=True,
     ),
     Redirect(
         header="helper_cuda_drvapi.h",
@@ -93,6 +101,25 @@ def apply_redirects(
         changes.append(RuleChange(rule_id=RULE_ID, line=line, before=stripped, after=after))
     changes.reverse()
     return text, changes
+
+
+def remaining_redirect_headers(
+    texts: list[str], redirects: tuple[Redirect, ...]
+) -> tuple[str, ...]:
+    """Return declared headers that survived rewiring.
+
+    A sample that never includes a header is fine. A header that is *still*
+    included after :func:`apply_redirects` ran means the redirect did not fire,
+    which is a wiring failure and must stop the run.
+    """
+    remaining: list[str] = []
+    declared = {redirect.header for redirect in redirects}
+    for text in texts:
+        for _start, _end, directive in find_directives(text):
+            header = matched_header(directive)
+            if header is not None and header in declared and header not in remaining:
+                remaining.append(header)
+    return tuple(remaining)
 
 
 def unmatched_redirects(

@@ -16,3 +16,11 @@ third-party/
 # Local-only analysis, not published
 docs/api-and-sample-changes.md
 docs/development-plan.md
+docs/evidence/cuda-12.9-*
+docs/evidence/milestone-m1-m4-*
+scripts/analyze_cuda_12_9_official_syntax.py
+scripts/analyze_milestone_kernel_features.py
+scripts/generate_milestone_api_matrix.py
+tests/test_cuda_12_9_official_syntax.py
+tests/test_milestone_api_matrix.py
+tests/test_milestone_kernel_features.py

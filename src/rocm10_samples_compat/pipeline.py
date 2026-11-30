@@ -32,7 +32,7 @@ from .redirects import (
     Redirect,
     apply_redirects,
     matched_header,
-    unmatched_redirects,
+    remaining_redirect_headers,
 )
 from .rules import RULE_IDS, RuleChange, apply_post_hipify_rules, rule_hits
 from .spec import ADAPTATION_DEFINES, SampleSpec
@@ -43,6 +43,12 @@ from .workspace import (
 )
 
 STAGES = ("source", "preprocessed", "hipified", "adapted")
+
+#: Compiler arguments that exist only to make hipify-clang's re-parse of its
+#: own output succeed. See ``overlay/rocm10_compat/parse_support.h``: the
+#: re-parse runs in HIP mode, where the CUDA umbrella header no longer supplies
+#: the host libc declarations the CUDA build relied on.
+PARSE_SUPPORT_ARGS: tuple[str, ...] = ("-include", "rocm10_compat/parse_support.h")
 TEXT_SUFFIXES = frozenset({".cu", ".cpp", ".c", ".cuh", ".h", ".hpp"})
 HIPIFY_SUFFIXES = frozenset({".cu", ".cpp", ".c"})
 BUILD_SUFFIXES = frozenset({".cu", ".cpp", ".c"})
@@ -118,19 +124,21 @@ def _preprocess(stage: Path, redirects: tuple[Redirect, ...]) -> list[RuleChange
         if not path.is_file() or path.suffix.lower() not in TEXT_SUFFIXES:
             continue
         text = path.read_text(encoding="utf-8")
-        texts.append(text)
         updated, file_changes = apply_redirects(text, redirects)
         if file_changes:
             path.write_text(updated, encoding="utf-8")
             changes.extend(file_changes)
+        # The invariant is about the tree *after* rewriting: a declared header
+        # that is still included means no redirect fired for it.
+        texts.append(updated)
 
-    missing = unmatched_redirects(texts, redirects)
-    if missing:
-        names = ", ".join(redirect.header for redirect in missing)
+    remaining = remaining_redirect_headers(texts, redirects)
+    if remaining:
+        names = ", ".join(remaining)
         raise StageError(
             "redirect",
             "C1",
-            f"declared redirect(s) matched no include: {names}",
+            f"declared redirect(s) did not fire; header(s) still included: {names}",
         )
     return changes
 
@@ -142,6 +150,7 @@ def _hipify(
     cuda_root: CudaRoot,
     include_dirs: tuple[Path, ...],
     defines: tuple[str, ...],
+    separable_compilation: bool,
     temp_dir: Path,
 ) -> None:
     # Start from the preprocessed tree so that files HIPIFY does not translate
@@ -165,6 +174,8 @@ def _hipify(
                 ["--skip-excluded-preprocessor-conditional-blocks"]
                 + [f"-D{define}" for define in defines]
             ),
+            clang_args=PARSE_SUPPORT_ARGS
+            + (("-fgpu-rdc",) if separable_compilation else ()),
             temp_dir=temp_dir,
         )
 
@@ -216,6 +227,7 @@ def _build(
         "-O3",
         "-std=c++17",
         f"--offload-arch={arch}",
+        *(("-fgpu-rdc",) if spec.separable_compilation else ()),
         *[f"-D{define}" for define in ADAPTATION_DEFINES],
         "-I",
         str(checkout.common),
@@ -247,15 +259,124 @@ def _build(
     return command, binary, str(log)
 
 
+def _build_module_objects(
+    adapted: Path,
+    *,
+    spec: SampleSpec,
+    checkout: Checkout,
+    arch: str,
+    work: Path,
+    temp_root: Path,
+) -> list[dict[str, object]]:
+    """Build each declared device code object into ``<work>/modules``.
+
+    A Driver-API sample reads a module image from disk at run time. The CUDA
+    build makes it with ``nvcc -fatbin``; ``hipcc --genco`` produces the
+    equivalent code object. The file name is the sample's choice, so it comes
+    from the spec rather than from the build.
+    """
+    built: list[dict[str, object]] = []
+    if not spec.module_objects:
+        return built
+
+    modules = work / "modules"
+    modules.mkdir(exist_ok=True)
+    for obj in spec.module_objects:
+        source = adapted / obj.source
+        if not source.is_file():
+            raise StageError(
+                "build", "C1", f"module object source {obj.source!r} is missing"
+            )
+        destination = modules / obj.output
+        command = [
+            "hipcc",
+            "-O3",
+            "--offload-arch=" + arch,
+            "--genco",
+            "-I",
+            str(checkout.common),
+            "-I",
+            str(overlay_directory()),
+            "-I",
+            str(adapted),
+            obj.source,
+            "-o",
+            str(destination),
+        ]
+        result = run_logged(
+            command,
+            cwd=adapted,
+            env=temp_environment(temp_root / "genco"),
+        )
+        log = work / f"genco-{obj.output}.log"
+        log.write_text(
+            "$ " + " ".join(command) + "\n\n" + result.stdout + result.stderr,
+            encoding="utf-8",
+        )
+        if result.returncode != 0 or not destination.is_file():
+            raise StageError(
+                "build",
+                "C1",
+                f"hipcc --genco failed for {obj.source} (exit {result.returncode})",
+                tail=result.tail,
+            )
+        built.append(
+            {
+                "source": obj.source,
+                "output": obj.output,
+                "command": command,
+                "log": str(log),
+            }
+        )
+    return built
+
+
+def _copy_data_dirs(spec: SampleSpec, sample_dir: Path, run_dir: Path) -> None:
+    """Copy each declared sample data directory into the run directory.
+
+    Samples that read input files look them up relative to the executable and
+    the working directory. The pipeline runs the binary from a dedicated run
+    directory, so the sample's ``data/`` tree has to be placed there. A
+    declared directory that does not exist is a spec error, matching the
+    redirect rule: configuration that silently matches nothing is a failure,
+    not a warning.
+    """
+    for name in spec.data_dirs:
+        source = sample_dir / name
+        if not source.is_dir():
+            raise StageError(
+                "run", "C2", f"declared data directory {name!r} is missing from {sample_dir}"
+            )
+        shutil.copytree(source, run_dir / name, dirs_exist_ok=True)
+
+
+def _copy_module_objects(spec: SampleSpec, work: Path, run_dir: Path) -> None:
+    """Place each built code object where the sample looks for it.
+
+    The sample resolves its module image relative to the working directory, and
+    the pipeline runs the binary from the run directory.
+    """
+    for obj in spec.module_objects:
+        source = work / "modules" / obj.output
+        if not source.is_file():
+            raise StageError(
+                "run", "C2", f"code object {obj.output!r} was not built"
+            )
+        shutil.copy2(source, run_dir / obj.output)
+
+
 def _run(
     binary: Path,
     *,
     spec: SampleSpec,
+    sample_dir: Path,
     work: Path,
     temp_root: Path,
 ) -> tuple[list[str], int, str, Path]:
     run_dir = work / "run"
     run_dir.mkdir(exist_ok=True)
+    _copy_data_dirs(spec, sample_dir, run_dir)
+    _copy_module_objects(spec, work, run_dir)
     command = [str(binary), *spec.run_args]
     result = run_logged(
         command,
@@ -372,6 +493,7 @@ def run_sample(
             # parse the translation unit as a local header and fail.
             include_dirs=(checkout.common, overlay_directory()),
             defines=ADAPTATION_DEFINES,
+            separable_compilation=spec.separable_compilation,
             temp_dir=sample_temp / "hipify",
         )
 
@@ -399,10 +521,19 @@ def run_sample(
             work=work,
             temp_root=sample_temp,
         )
+        module_objects = _build_module_objects(
+            adapted,
+            spec=spec,
+            checkout=checkout,
+            arch=reported_arch,
+            work=work,
+            temp_root=sample_temp,
+        )
         evidence["build"] = {
             "c1": True,
             "command": command,
             "log": build_log,
+            "module_objects": module_objects,
         }
 
     except HipifyError as error:
@@ -425,7 +556,11 @@ def run_sample(
 
     try:
         run_command, exit_code, output, run_log = _run(
-            binary, spec=spec, work=work, temp_root=sample_temp
+            binary,
+            spec=spec,
+            sample_dir=sample_dir,
+            work=work,
+            temp_root=sample_temp,
         )
     except Exception as error:  # noqa: BLE001 - a crash must still produce evidence
         evidence["run"] = {"c2": False, "error": str(error), "log": str(work / "run.log")}

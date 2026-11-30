@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from importlib.resources import files
+from pathlib import Path
 
 SPEC_PACKAGE = "rocm10_samples_compat.data.specs"
 SPEC_SUFFIX = ".json"
@@ -31,6 +32,24 @@ class SpecError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class ModuleObject:
+    """A device code object a sample loads at run time.
+
+    Driver-API samples read a module image from disk and pass its bytes to
+    ``hipModuleLoadData``/``hipModuleLoad``. The CUDA build produces that image
+    with ``nvcc -fatbin``; HIP's equivalent is a code object built with
+    ``hipcc --genco``. ``output`` is the file name the sample expects, because
+    the sample, not the build, decides what to look for.
+    """
+
+    source: str
+    output: str
+
+    def as_dict(self) -> dict[str, str]:
+        return {"source": self.source, "output": self.output}
+
+
+@dataclass(frozen=True)
 class SampleSpec:
     name: str
     path: str
@@ -40,6 +59,9 @@ class SampleSpec:
     timeout_seconds: int
     c3_mode: str
     c3_marker: str | None
+    data_dirs: tuple[str, ...]
+    separable_compilation: bool
+    module_objects: tuple[ModuleObject, ...]
     notes: str
 
     def as_dict(self) -> dict[str, object]:
@@ -50,6 +72,9 @@ class SampleSpec:
             "libraries": list(self.libraries),
             "run_args": list(self.run_args),
             "timeout_seconds": self.timeout_seconds,
+            "data_dirs": list(self.data_dirs),
+            "separable_compilation": self.separable_compilation,
+            "module_objects": [obj.as_dict() for obj in self.module_objects],
             "c3_mode": self.c3_mode,
             "c3_marker": self.c3_marker,
             "notes": self.notes,
@@ -117,6 +142,44 @@ def _validate(name: str, data: dict[str, object]) -> SampleSpec:
     if mode == "exit-status" and marker is not None:
         raise SpecError(f"{name}: c3.marker must be absent when mode is 'exit-status'")
 
+    data_dirs = data.get("run", {}).get("data_dirs", [])
+    if not isinstance(data_dirs, list) or not all(
+        isinstance(item, str) and item for item in data_dirs
+    ):
+        raise SpecError(f"{name}: run.data_dirs must be a list of names")
+    for directory in data_dirs:
+        # A declared data directory is copied into the run directory, so it must
+        # stay inside the sample. Reject anything that could escape it.
+        if Path(directory).is_absolute() or ".." in Path(directory).parts:
+            raise SpecError(
+                f"{name}: run.data_dirs entry {directory!r} must be relative and stay inside the sample"
+            )
+
+    separable_compilation = data.get("build", {}).get("separable_compilation", False)
+    if not isinstance(separable_compilation, bool):
+        raise SpecError(f"{name}: build.separable_compilation must be a boolean")
+
+    raw_objects = data.get("build", {}).get("module_objects", [])
+    if not isinstance(raw_objects, list):
+        raise SpecError(f"{name}: build.module_objects must be a list")
+    module_objects: list[ModuleObject] = []
+    for entry in raw_objects:
+        if not isinstance(entry, dict):
+            raise SpecError(f"{name}: build.module_objects entries must be objects")
+        source = entry.get("source")
+        output = entry.get("output")
+        if not isinstance(source, str) or not source:
+            raise SpecError(f"{name}: build.module_objects entry needs a source")
+        if not isinstance(output, str) or not output:
+            raise SpecError(f"{name}: build.module_objects entry needs an output")
+        for label, value in (("source", source), ("output", output)):
+            relative = Path(value)
+            if relative.is_absolute() or ".." in relative.parts:
+                raise SpecError(
+                    f"{name}: build.module_objects {label} {value!r} must stay inside the sample"
+                )
+        module_objects.append(ModuleObject(source=source, output=output))
+
     notes = data.get("notes", "")
     if not isinstance(notes, str):
         raise SpecError(f"{name}: notes must be a string")
@@ -130,5 +193,8 @@ def _validate(name: str, data: dict[str, object]) -> SampleSpec:
         timeout_seconds=timeout,
         c3_mode=mode,
         c3_marker=marker,
+        data_dirs=tuple(data_dirs),
+        separable_compilation=separable_compilation,
+        module_objects=tuple(module_objects),
         notes=notes,
     )

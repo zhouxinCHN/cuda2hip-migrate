@@ -94,5 +94,92 @@ class HipifyTempDirectoryTests(unittest.TestCase):
             self.assertTrue(temp_dir.is_dir())
 
 
+class HipifyClangArgumentTests(unittest.TestCase):
+    def test_clang_args_follow_the_separator(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "input.cu"
+            source.write_text("__global__ void k() {}\n", encoding="utf-8")
+            output = root / "input.hip"
+            seen: list[list[str]] = []
+
+            def fake_run(command: list[str], **kwargs: object) -> ToolResult:
+                seen.append(command)
+                output.write_text("// hip\n", encoding="utf-8")
+                return ToolResult(
+                    command=tuple(command), returncode=0, stdout="", stderr=""
+                )
+
+            cuda_root = CudaRoot(
+                path=root / "cuda",
+                version=12090,
+                version_string="12.9",
+                synthetic=False,
+                detection="test",
+            )
+            with (
+                mock.patch(
+                    "rocm10_samples_compat.hipify.require_tool",
+                    return_value="/usr/bin/hipify-clang",
+                ),
+                mock.patch(
+                    "rocm10_samples_compat.hipify.run_logged",
+                    side_effect=fake_run,
+                ),
+            ):
+                hipify_source(
+                    source,
+                    output,
+                    cuda_root=cuda_root,
+                    include_dirs=(),
+                    extra_args=("-DCUDART_VERSION=12090",),
+                    clang_args=("-include", "rocm10_compat/parse_support.h"),
+                )
+
+            command = seen[0]
+            self.assertEqual(command[-3:], ["--", "-include", "rocm10_compat/parse_support.h"])
+            self.assertLess(
+                command.index("-DCUDART_VERSION=12090"), command.index("--")
+            )
+
+    def test_no_separator_without_clang_args(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "input.cu"
+            source.write_text("__global__ void k() {}\n", encoding="utf-8")
+            output = root / "input.hip"
+            seen: list[list[str]] = []
+
+            def fake_run(command: list[str], **kwargs: object) -> ToolResult:
+                seen.append(command)
+                output.write_text("// hip\n", encoding="utf-8")
+                return ToolResult(
+                    command=tuple(command), returncode=0, stdout="", stderr=""
+                )
+
+            cuda_root = CudaRoot(
+                path=root / "cuda",
+                version=12090,
+                version_string="12.9",
+                synthetic=False,
+                detection="test",
+            )
+            with (
+                mock.patch(
+                    "rocm10_samples_compat.hipify.require_tool",
+                    return_value="/usr/bin/hipify-clang",
+                ),
+                mock.patch(
+                    "rocm10_samples_compat.hipify.run_logged",
+                    side_effect=fake_run,
+                ),
+            ):
+                hipify_source(
+                    source, output, cuda_root=cuda_root, include_dirs=()
+                )
+
+            self.assertNotIn("--", seen[0])
+
+
 if __name__ == "__main__":
     unittest.main()

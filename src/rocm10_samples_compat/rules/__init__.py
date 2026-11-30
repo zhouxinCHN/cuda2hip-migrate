@@ -9,7 +9,15 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import cublas, hostmalloc, profiler
+from . import (
+    builtin_types,
+    cublas,
+    cudart_cb,
+    hostmalloc,
+    profiler,
+    ptx_intrinsics,
+    warp_vote_mask,
+)
 from .base import RuleChange
 
 Rule = Callable[[str], tuple[str, list[RuleChange]]]
@@ -30,12 +38,24 @@ class FeatureRequirement:
 
 
 RULES: tuple[Rule, ...] = (
+    builtin_types.apply,
     cublas.apply,
+    cudart_cb.apply,
     hostmalloc.apply,
     profiler.apply,
+    ptx_intrinsics.apply,
+    warp_vote_mask.apply,
 )
 
-RULE_IDS: tuple[str, ...] = (cublas.RULE_ID, hostmalloc.RULE_ID, profiler.RULE_ID)
+RULE_IDS: tuple[str, ...] = (
+    builtin_types.RULE_ID,
+    cublas.RULE_ID,
+    cudart_cb.RULE_ID,
+    hostmalloc.RULE_ID,
+    profiler.RULE_ID,
+    ptx_intrinsics.RULE_ID,
+    warp_vote_mask.RULE_ID,
+)
 
 #: Rule id -> requirements. The hipblas entry exists because the include was
 #: rewritten to a libhipblas header; a project that already links hipblas gets

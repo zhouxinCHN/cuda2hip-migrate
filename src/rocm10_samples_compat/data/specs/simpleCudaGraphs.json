@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "name": "simpleCudaGraphs",
+  "path": "3_CUDA_Features/simpleCudaGraphs",
+  "sources": ["simpleCudaGraphs.cu"],
+  "libraries": [],
+  "run": {"args": [], "timeout_seconds": 300},
+  "c3": {"mode": "exit-status"},
+  "notes": "Graph API coverage: manual graph construction with memcpy/memset/kernel/host nodes, graph cloning, and the stream-capture path, all wrapped in checkCudaErrors so any HIP error aborts at C2. The sample has no aggregate verdict of its own (it prints reduced sums and node counts), so C3 is exit status only and is recorded as such."
+}

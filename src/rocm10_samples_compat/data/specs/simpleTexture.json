@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "name": "simpleTexture",
+  "path": "0_Introduction/simpleTexture",
+  "sources": ["simpleTexture.cu"],
+  "libraries": [],
+  "run": {"args": [], "timeout_seconds": 180, "data_dirs": ["data"]},
+  "c3": {"mode": "marker", "marker": "completed, returned OK"},
+  "notes": "First spec that needs the sample's data/ tree: the program loads data/teapot512.pgm, rotates it through a texture object and compares the result with data/ref_rotated.pgm using compareData with an epsilon, so C3 is a numeric image comparison and not an exit status. The rotated image is written into the run directory, not into the pinned checkout."
+}

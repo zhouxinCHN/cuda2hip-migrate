@@ -210,7 +210,10 @@ The target environment uses real CUDA 12.9 headers (`CUDA_VERSION=12090`). The
 CUDA root needs `include/`, `nvvm/libdevice/libdevice.10.bc` and `bin/`. ROCm 10's
 clang 23 additionally requires `libcurand-dev-12-9` and `cuda-cccl-12-9` during
 parsing. Samples that include `cuda_profiler_api.h` also need
-`cuda-profiler-api-12-9`. A missing package stops HIPIFY before compilation.
+`cuda-profiler-api-12-9`, and a math-library sample needs that library's CUDA
+headers (`libcufft-dev-12-9` for `convolutionFFT2D`). A missing package stops
+HIPIFY before compilation with a `'cufft.h' file not found`-style message that
+looks like a translation failure but is not.
 
 ## Common helper overlay
 
@@ -224,18 +227,36 @@ defined). The header therefore has two branches:
 - `#if defined(__HIPCC__)` — includes HIP and provides the real bodies.
 - otherwise — declaration-only stubs so translation can proceed.
 
-A unit test pins the function names, their arity, and the one intentional
-difference (`check` takes `int` in the parse branch because the CUDA call sites
-pass `cudaError_t`, and `hipError_t` in the build branch). It does **not** prove
-the branches behave identically: the parse branch has no bodies at all.
+A unit test pins the function names, their arity, and the intentionally generic
+`check` (a template in both branches, because a math-library sample passes
+`hipfftResult`, not `hipError_t`). It does **not** prove the branches behave
+identically: the parse branch has no bodies at all.
 
 Supported surface today: `check`, `checkCudaErrors`, `getLastError`,
 `getLastCudaError`, `_ConvertSMVer2Cores`, `_ConvertSMVer2ArchName`,
 `gpuDeviceInit`, `gpuGetMaxGflopsDeviceId`, `findCudaDevice`,
 `checkCudaCapabilities`.
 
+Mirror the upstream include surface, not just the function surface: the real
+`helper_cuda.h` includes `<helper_string.h>`, and a sample that includes only
+`helper_cuda.h` still gets `checkCmdLineFlag` from it (`NV12toBGRandResize`).
+
 Anything else must fail at C1 with a clear missing-symbol error. Extend the
 overlay only together with a test and recorded evidence.
+
+`overlay/rocm10_compat/helper_cuda_drvapi.h` is the Driver API counterpart
+(`checkCudaErrors`, `getCudaAttribute<T>`, `gpuDeviceInitDRV`,
+`gpuGetMaxGflopsDeviceIdDRV`, `findCudaDeviceDRV`, `findFatbinPath`). HIP has no
+`hipDeviceGetCount`, `hipDevice_t` and `CUdevice` are both `int`, and
+`hipDeviceAttributeClockRate` may be unsupported — the overlay tolerates that
+and falls back to a clock rate of 1 rather than failing the sample.
+
+`overlay/rocm10_compat/parse_support.h` exists only for hipify-clang's re-parse
+of its own output. That re-parse runs in HIP mode, where the CUDA umbrella header
+no longer supplies host libc declarations, so a sample calling `printf()` without
+including `<stdio.h>` fails translation. The pipeline passes it as
+`-- -include rocm10_compat/parse_support.h`; `--extra-arg` is rejected by this
+hipify build. It is never compiled into a sample.
 
 Host-only Common headers (`helper_string.h`, `helper_timer.h`, `helper_image.h`,
 `exception.h`) contain no CUDA calls and are used directly from the checkout via
@@ -258,11 +279,52 @@ a sample may use a profiler session without using any Common helper.
 | `HIP-CUBLAS-INCLUDE-001` | post-HIPIFY | `hipblas.h` → `hipblas/hipblas.h` (ROCm installs it in a subdirectory) |
 | `HIP-HOSTMALLOC-ARITY-001` | post-HIPIFY | drop HIPIFY's redundant `0` in the four-argument `hipHostMalloc` |
 | `HIP-PROFILER-ROCTX-001` | post-HIPIFY | `hipProfilerStart/Stop` → `rocm10_compat::hipProfilerStart/Stop`, which wrap `roctxProfilerResume/Pause(0)` |
+| `HIP-CUDART-CB-001` | post-HIPIFY | remove the bare `CUDART_CB` token; HIP has no counterpart and Linux expands the CUDA macro to nothing |
+| `HIP-BUILTIN-TYPES-001` | post-HIPIFY | `#include <builtin_types.h>` → `#include <hip/hip_vector_types.h>`; the CUDA header is CUDA-only and HIPIFY leaves it |
+| `HIP-WARP-VOTE-MASK-001` | post-HIPIFY | cast the mask argument of `__any_sync`/`__all_sync`/`__ballot_sync` to `unsigned long long`; HIP's templates `static_assert` a 64-bit mask type and CUDA's is 32-bit |
+| `HIP-PTX-INTRINSIC-001` | post-HIPIFY | closed table of PTX idioms with an exact HIP intrinsic; currently `asm("mov.u32 %0, %%laneid;" : "=r"(x))` → `x = __lane_id()` |
 
 Rules are pure `str -> (str, changes)` functions, skip comments/strings/literals,
-and must be idempotent. The pre-HIPIFY redirect fires for every P0 sample;
-`HIP-PROFILER-ROCTX-001` fires for the two samples that bracket their compute
-with a CUDA profiler session.
+and must be idempotent. The pre-HIPIFY redirect fires for every P0 and P1 sample
+except `vectorAddDrv`, which includes only `helper_cuda_drvapi.h`;
+`HIP-PROFILER-ROCTX-001` fires for the two P0 samples that bracket their compute
+with a CUDA profiler session; `HIP-CUDART-CB-001` fires once for
+`simpleCudaGraphs`, `HIP-BUILTIN-TYPES-001` once for `vectorAddDrv`,
+`HIP-WARP-VOTE-MASK-001` four times (three kernels) for `simpleVoteIntrinsics`,
+and `HIP-PTX-INTRINSIC-001` once for `inlinePTX`.
+
+### `HIP-PTX-INTRINSIC-001`
+
+The AMD backend does not execute PTX; an `asm` block fails at C1 with "invalid
+instruction". This rule is a **table, not a translator**: it rewrites only a
+statement of the exact form `asm("<ptx>" : "=r"(<ident>))` whose PTX text
+matches an entry after whitespace normalisation. Anything else — `asm volatile`,
+multiple operands, unknown instructions — is left alone so the compiler's own
+error stays visible.
+
+One entry today: `mov.u32 %0, %%laneid;` → `<ident> = __lane_id()`. It is faithful
+only where the wavefront is 32 lanes, because CUDA's `%laneid` is the lane inside
+a 32-thread warp (measured `warpSize == 32` on `gfx1201`; the sample's own
+`elemID % 32` reference assumes the same). Adding an entry is a compatibility
+decision that needs the two contracts to match, a test, and evidence — not a
+formatting change.
+
+### `HIP-WARP-VOTE-MASK-001`
+
+CUDA's vote intrinsics take a 32-bit mask; HIP's templates require a 64-bit mask
+*type* (`static_assert(sizeof(MaskT) == 8)`), because one header serves wave32
+and wave64. The rule casts the call argument, not the declaration.
+
+It is faithful only where the wavefront is 32 lanes. Measured on the target:
+`gfx1201` reports `warpSize == 32` to host and device, and HIP then truncates the
+mask itself (`__hip_adjust_mask_for_wave32`), so a 32-bit mask value selects one
+CUDA warp exactly. On 64-lane CDNA (`gfx9xx`) the same value leaves lanes 32-63
+out of the mask and the run-time mask check rejects it — that target needs a
+different rewrite. Record the measured `warpSize` with any evidence that relies
+on this rule.
+
+No build flag replaces the rule: `-DNDEBUG` disables the run-time `__hip_assert`
+and not the `static_assert`.
 
 ### `HIP-PROFILER-ROCTX-001`
 
@@ -303,6 +365,28 @@ Compilation alone is not support. A sample can be `hipify-direct`, `rule-fixed`,
 `c3.mode = "exit-status"` is a weaker claim than a verified marker and must be
 reported as such. `simpleStreams` has no verification at all.
 
+### Spec fields
+
+A spec is the only place that knows how one sample is built, run and accepted;
+anything generic belongs in the pipeline. Besides `sources`, `libraries`,
+`run.args`, `run.timeout_seconds` and `c3`, two fields exist because samples
+needed them:
+
+- `run.data_dirs` — directories copied into `artifacts/<sample>/run` before the
+  binary starts (`simpleTexture`, `NV12toBGRandResize` read `data/...` relative
+  to the working directory). Entries must stay inside the sample; a declared
+  directory that is missing stops the run instead of being skipped.
+- `build.separable_compilation` — adds `-fgpu-rdc` to **both** the hipify-clang
+  invocation and the hipcc command. It is needed for CDP samples, and getting it
+  wrong is misleading: without it the run stops in hipify's re-parse, so the
+  evidence blames the wrong stage.
+- `build.module_objects` — `[{source, output}]`: each `source` is built with
+  `hipcc --genco` into `<work>/modules/<output>` and copied into the run
+  directory. Driver-API samples load a module image at run time; CUDA makes it
+  with `nvcc -fatbin`, HIP needs a code object, and `output` is the file name the
+  **sample** looks for (e.g. `vectorAdd_kernel64.fatbin`), not a format. Nothing
+  is renamed or patched.
+
 ## Failure classification
 
 - HIPIFY failure: translation stage; C1 not reached.
@@ -315,6 +399,20 @@ reported as such. `simpleStreams` has no verification at all.
   own self-check still passes with instrumentation disabled, so a no-op looks
   green while measuring nothing.
 - C3 failure: inspect the sample's own verification; never lower the threshold.
+
+Measured platform-gap signatures (ROCm 10.0.0 / `gfx1201`), each with a minimal
+reproduction in `docs/evidence/p1-batch-rocm10-gfx1201.md`:
+
+| Signature | Meaning |
+|---|---|
+| `static assertion failed ... The mask must be a 64-bit integer` | warp-vote mask **type** is 32-bit; route with `HIP-WARP-VOTE-MASK-001` (correct on 32-lane targets, measured `warpSize == 32` on `gfx1201`) |
+| `hipCreateTextureObject` returns 1 for a pitch2D resource | `pitchInBytes` is not a multiple of 256 |
+| process exits -11 (SIGSEGV) right after a texture's `sizeInBytes` exceeds its allocation | linear texture described larger than the buffer; no HIP error is returned |
+| `error: invalid instruction` with `<inline asm>` in the note | PTX inline asm; check `HIP-PTX-INTRINSIC-001`'s table before concluding it is unportable |
+| `error: device-side kernel call/launch is not supported` | CDP; needs `-fgpu-rdc`, which the spec expresses as `build.separable_compilation` |
+| `sdkFindFilePath: file <*.fatbin> not found!` | Driver API samples load a module image at run time; declare it in `build.module_objects` (`hipcc --genco`), do not look for a fatbin pipeline |
+| hipify: `no matching function for call to 'printf'` | hipify's HIP-mode re-parse lost the host libc declarations; needs the `parse_support.h` forced include |
+| hipify: `'cufft.h' file not found` | the CUDA math headers are not installed; this is not a translation failure |
 
 ## Evidence requirements
 
@@ -353,15 +451,46 @@ The interim ROCm 7.2.4 / `gfx1100` run is archived in
 `docs/evidence/p0-baseline-rocm7.2.4-gfx1100.md` and must not be quoted as a
 current result.
 
+P1 batch on the same target — nine samples with specs, all executed,
+`artifacts/<sample>/evidence.json` written for each:
+
+| Sample | C1 | C2 | C3 | Status | Blocked at |
+|---|---|---|---|---|---|
+| simpleAtomicIntrinsics | PASS | PASS | PASS (`completed, returned OK`) | rule-fixed | — |
+| simpleVoteIntrinsics | PASS | PASS | PASS (`\tOK` ×3) | rule-fixed (`HIP-WARP-VOTE-MASK-001`: 4) | — |
+| simpleTexture | PASS | PASS | PASS (`completed, returned OK`) | rule-fixed | — |
+| convolutionFFT2D | PASS | FAIL | — | blocked | C2 |
+| NV12toBGRandResize | PASS | FAIL | — | blocked | C2 |
+| simpleCudaGraphs | PASS | PASS | PASS (exit status) | rule-fixed | — |
+| inlinePTX | PASS | PASS | PASS (`Test Successful.`) | rule-fixed (`HIP-PTX-INTRINSIC-001`: 1) | — |
+| cdpSimplePrint | FAIL | — | — | blocked | C1 |
+| vectorAddDrv | PASS | PASS | PASS (`Result = PASS`) | rule-fixed + generated code object | — |
+
+Both P1 batches exit 1, because a batch fails when a member is blocked; four of
+six semantics samples and two of three probes pass. Three remain blocked:
+`cdpSimplePrint` needs device-side launch, which HIP does not have; the other two
+violate texture limits with values the sample hardcodes for a CUDA device (a
+pitch2D pitch that must be a multiple of 256 bytes, a linear texture larger than
+its allocation crashing instead of erroring, and a pitch2D height limit of
+16384). See `docs/evidence/p1-batch-rocm10-gfx1201.md` for each reproduction.
+
+The target's wavefront is 32 lanes (`warpSize == 32` on `gfx1201`). That is what
+makes `HIP-WARP-VOTE-MASK-001` faithful here, and it must be re-measured before
+any evidence that relies on the rule is extended to another architecture.
+
 ## Next action
 
-P0 is complete on the target and the generic converter is a tested developer
-preview. Automatic CMake configuration, response-file expansion and output-root
-temporary containment are implemented and measured; the converter still stops
-at source conversion. Before expanding either:
+P0 is complete on the target, P1 is measured, and the generic converter is a
+tested developer preview. Automatic CMake configuration, response-file expansion
+and output-root temporary containment are implemented and measured; the
+converter still stops at source conversion. Before expanding either:
 
-1. Add P1 sample specs and overlay coverage; do not infer support for samples
-   without C1/C2/C3 evidence.
+1. Decide the three remaining P1 blockers. Two of them need one sample-level
+   source change each (a texture descriptor line; a pitch-alignment constant plus
+   `-batch=5`), so the open question is policy — whether a reviewed, exact-match
+   source adaptation is an allowed mechanism and where it is recorded — not
+   technical. `cdpSimplePrint` has no route and should stay recorded as a
+   capability gap.
 2. Exercise `convert` on real multi-target projects with generated or provided
    `compile_commands.json`; generic, stable rules should be promoted to HIPIFY.
 3. The target machine is a container; see

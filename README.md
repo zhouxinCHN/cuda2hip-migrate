@@ -116,6 +116,28 @@ The earlier ROCm 7.2.4 / `gfx1100` run is archived in
 [docs/evidence/p0-baseline-rocm7.2.4-gfx1100.md](docs/evidence/p0-baseline-rocm7.2.4-gfx1100.md)
 and is interim-only.
 
+## P1 batch result
+
+Same target environment. Nine samples have specs and were executed; both P1
+batches exit 1, because a batch fails when a member is blocked.
+
+| Sample | C1 | C2 | C3 | Status | Blocked at |
+|---|---|---|---|---|---|
+| simpleAtomicIntrinsics | PASS | PASS | PASS | rule-fixed | — |
+| simpleVoteIntrinsics | PASS | PASS | PASS | rule-fixed (`HIP-WARP-VOTE-MASK-001`) | — |
+| simpleTexture | PASS | PASS | PASS | rule-fixed | — |
+| convolutionFFT2D | PASS | FAIL | — | blocked | C2 |
+| NV12toBGRandResize | PASS | FAIL | — | blocked | C2 |
+| simpleCudaGraphs | PASS | PASS | PASS (exit status) | rule-fixed | — |
+| inlinePTX | PASS | PASS | PASS | rule-fixed (`HIP-PTX-INTRINSIC-001`) | — |
+| cdpSimplePrint | FAIL | — | — | blocked | C1 |
+| vectorAddDrv | PASS | PASS | PASS | rule-fixed + generated code object | — |
+
+Three remain blocked: `cdpSimplePrint` needs device-side launch, which HIP does
+not have; `convolutionFFT2D` and `NV12toBGRandResize` violate texture limits with
+values the sample hardcodes for a CUDA device. See
+[docs/evidence/p1-batch-rocm10-gfx1201.md](docs/evidence/p1-batch-rocm10-gfx1201.md).
+
 ## Pinned sample manifest
 
 All **188** v12.9 C++ samples are recorded in:
@@ -184,20 +206,24 @@ P6_deferred_platform         14
 |   |-- spec.py
 |   |-- data/cuda-samples-v12.9.json
 |   |-- data/specs/*.json
-|   |-- overlay/rocm10_compat/helper_cuda.h
+|   |-- overlay/rocm10_compat/
+|   |   |-- helper_cuda.h
+|   |   |-- helper_cuda_drvapi.h
+|   |   `-- parse_support.h
 |   `-- rules/
 `-- tests/
 ```
 
 ## What is not implemented
 
-- sample adaptations beyond the P0 specs;
+- sample adaptations beyond the P0 and P1 specs;
 - automatic project build integration or CMakeLists rewriting for `convert`;
 - per-target variants when one source file has incompatible compile options;
-- Common helper overlay coverage beyond the P0 surface
-  (`helper_cuda_drvapi.h`, `nvrtc_helper.h`, `helper_cusolver.h` are not provided);
+- Common helper overlay coverage beyond the P0/P1 surface (`nvrtc_helper.h` and
+  `helper_cusolver.h` are not provided);
 - golden generation and performance comparison;
-- support claims for samples outside the P0 batch or for arbitrary applications.
+- support claims for samples outside the P0 and P1 batches or for arbitrary
+  applications.
 
 ## Required machine resources
 
@@ -219,6 +245,11 @@ Requested machines:
   `gfx1100` or to another ROCm version.
 - All six P0 samples reach C3. `simpleStreams` and `asyncAPI` rest on exit status
   only; the other four carry the sample's own success marker.
+- Six of the nine P1 samples reach C3; `simpleCudaGraphs` rests on exit status
+  only. The other three stay blocked at the recorded stage and are not support
+  claims.
+- `HIP-WARP-VOTE-MASK-001` is measured on `gfx1201` only, where the wavefront is
+  32 lanes (`warpSize == 32`). It is not claimed for 64-lane CDNA targets.
 - Do not claim support for all 188 samples.
 - Do not reuse v12.0 patches or results as v12.9 evidence.
 - Do not introduce v13.5 samples into this baseline.
