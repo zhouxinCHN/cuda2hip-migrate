@@ -60,6 +60,9 @@ Implemented:
 - P0 baseline evidence on ROCm 10.0.0 / `gfx1201` (target, all six at C3), the
   P1 batch evidence on the same target (six at C3, three blocked), and the P2
   batch evidence (sixteen at C3, three blocked, one skipped);
+- normalized internal `CaseSpec`/`CaseResult` models in `case.py`, with a
+  CUDA Samples adapter in `sample_case.py`; sample evidence now records `case`
+  and `result` while the existing `c1`/`c2`/`c3` fields remain unchanged;
 - project-level `convert` developer preview for arbitrary source trees:
   recursive layout, optional explicit compile database, automatic CMake
   configuration when a root `CMakeLists.txt` exists, response-file expansion,

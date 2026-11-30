@@ -445,6 +445,14 @@ HIP versions, gfx target, hipify-clang and CUDA-header versions, include
 directories, compile defines, redirects declared and matched, rule hits, C1/C2/C3,
 the C3 mode and marker, artifact paths, and explicit limitations.
 
+It also carries a normalized `case` (`CaseSpec`) and `result` (`CaseResult`).
+The result records conversion/build/run stage status, each declared check, a
+semantic status, verification strength and an overall status. The existing
+`c1`/`c2`/`c3` fields remain unchanged for compatibility. An exit-status-only
+sample reports `overall_status=passed` with
+`verification_strength=exit-status-only` and
+`semantic_status=not-evaluated`; it is not a semantic verification claim.
+
 ## Machine resources
 
 Existing: RX 7900 XTX `gfx1100` 24 GB; RTX 4060 8 GB (no driver on the current

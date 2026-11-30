@@ -35,6 +35,7 @@ from .redirects import (
     remaining_redirect_headers,
 )
 from .rules import RULE_IDS, RuleChange, apply_post_hipify_rules, rule_hits
+from .sample_case import attach_case_evidence
 from .spec import ADAPTATION_DEFINES, SampleSpec
 from .workspace import (
     WorkspaceError,
@@ -478,6 +479,7 @@ def run_sample(
             "hits": [],
         },
         "rules": {"registry": [], "hits": {}},
+        "conversion": {"status": "not-run"},
         "build": {"c1": False},
         "run": {"c2": False},
         "c3": {"mode": spec.c3_mode, "marker": spec.c3_marker, "passed": False},
@@ -546,6 +548,7 @@ def run_sample(
                 json.dumps(_merge_changes(rule_changes), indent=2), encoding="utf-8"
             )
         evidence["rules"]["hits"] = rule_hits(rule_changes)  # type: ignore[index]
+        evidence["conversion"] = {"status": "passed"}
 
         command, binary, build_log = _build(
             adapted,
@@ -577,8 +580,9 @@ def run_sample(
     except HipifyError as error:
         evidence["blocked_at"] = "hipify"
         evidence["hipify_error"] = str(error)
+        evidence["conversion"] = {"status": "failed"}
         evidence["status"] = "blocked"
-        _write_evidence(work, evidence)
+        _write_sample_evidence(work, spec, evidence)
         return SampleRun(spec.name, "blocked", evidence, work)
     except StageError as error:
         evidence["blocked_at"] = error.level if error.stage == "build" else error.stage
@@ -589,7 +593,11 @@ def run_sample(
                 "log": str(work / "build.log"),
                 "tail": error.tail,
             }
-        _write_evidence(work, evidence)
+        else:
+            evidence["conversion"] = {
+                "status": "blocked" if error.stage == "source" else "failed"
+            }
+        _write_sample_evidence(work, spec, evidence)
         return SampleRun(spec.name, "blocked", evidence, work)
 
     try:
@@ -603,7 +611,7 @@ def run_sample(
     except Exception as error:  # noqa: BLE001 - a crash must still produce evidence
         evidence["run"] = {"c2": False, "error": str(error), "log": str(work / "run.log")}
         evidence["blocked_at"] = "C2"
-        _write_evidence(work, evidence)
+        _write_sample_evidence(work, spec, evidence)
         return SampleRun(spec.name, "blocked", evidence, work)
 
     c2 = exit_code == 0
@@ -633,7 +641,7 @@ def run_sample(
         evidence["blocked_at"] = "C3"
         evidence["status"] = "blocked"
 
-    _write_evidence(work, evidence)
+    _write_sample_evidence(work, spec, evidence)
     return SampleRun(spec.name, str(evidence["status"]), evidence, work)
 
 
@@ -650,6 +658,14 @@ def _limitations(cuda_root: CudaRoot) -> list[str]:
             f"executed on ROCm {detected}, not the ROCm {environment.EXPECTED_ROCM} target"
         )
     return limitations
+
+
+def _write_sample_evidence(
+    work: Path, spec: SampleSpec, evidence: dict[str, object]
+) -> None:
+    """Attach the normalized result before writing the compatibility evidence."""
+    attach_case_evidence(spec, evidence)
+    _write_evidence(work, evidence)
 
 
 def _write_evidence(work: Path, evidence: dict[str, object]) -> None:
