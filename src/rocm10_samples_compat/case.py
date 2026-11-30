@@ -87,14 +87,20 @@ class CaseBuild:
 
 @dataclass(frozen=True)
 class CaseRun:
-    """Run inputs declared by a case."""
+    """Run inputs declared by a case.
+
+    ``enabled`` is false for compile-only cases. Such a case declares no run
+    checks and stops after a successful build.
+    """
 
     args: tuple[str, ...] = ()
     timeout_seconds: int = 300
     data_dirs: tuple[str, ...] = ()
+    enabled: bool = True
 
     def as_dict(self) -> dict[str, object]:
         return {
+            "enabled": self.enabled,
             "args": list(self.args),
             "timeout_seconds": self.timeout_seconds,
             "data_dirs": list(self.data_dirs),

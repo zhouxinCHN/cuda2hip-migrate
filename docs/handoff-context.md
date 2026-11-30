@@ -63,6 +63,10 @@ Implemented:
 - normalized internal `CaseSpec`/`CaseResult` models in `case.py`, with a
   CUDA Samples adapter in `sample_case.py`; sample evidence now records `case`
   and `result` while the existing `c1`/`c2`/`c3` fields remain unchanged;
+- standalone source adapter in `source_case.py`: one `.cu` file is sufficient,
+  with no `case.json`, CMake project or compile database; optional include,
+  define, library, build-flag, run-argument and expected-check values are
+  explicit argv tokens supplied by the caller;
 - project-level `convert` developer preview for arbitrary source trees:
   recursive layout, optional explicit compile database, automatic CMake
   configuration when a root `CMakeLists.txt` exists, response-file expansion,

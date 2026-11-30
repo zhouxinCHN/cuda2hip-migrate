@@ -98,6 +98,7 @@ class CaseSpecAdapterTests(unittest.TestCase):
         self.assertEqual(case.build.module_objects[0].output, "kernel.fatbin")
         self.assertEqual(case.run.args, ("--iterations=2",))
         self.assertEqual(case.run.timeout_seconds, 30)
+        self.assertTrue(case.run.enabled)
         self.assertEqual(case.run.data_dirs, ("data",))
         self.assertEqual(
             [(check.kind, check.expected) for check in case.checks],
