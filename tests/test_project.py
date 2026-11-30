@@ -11,17 +11,19 @@ from unittest import mock
 from rocm10_samples_compat.cuda_root import CudaRoot
 from rocm10_samples_compat.hipify import HipifyError, HipifyResult
 from rocm10_samples_compat.process import ToolResult
+from rocm10_samples_compat.conversion import (
+    ConversionState,
+    _apply_rules,
+    _inspect_residuals,
+    _select_redirects,
+)
 from rocm10_samples_compat.project import (
     MigrationRequest,
     ProjectError,
     UnitConflict,
-    _apply_rules,
-    _inspect_residuals,
     _normalise_units,
     _parse_compile_arguments,
     _prepare_output,
-    _RunState,
-    _select_redirects,
     _units_from_compile_commands,
     _units_from_tree,
     convert_project,
@@ -357,7 +359,7 @@ class OutputSafetyTests(unittest.TestCase):
 
 class RedirectSelectionTests(unittest.TestCase):
     def test_helper_is_enabled_only_when_present(self) -> None:
-        state = _RunState()
+        state = ConversionState()
         overlay = Path(__file__).resolve().parents[1] / "src/rocm10_samples_compat/overlay"
         self.assertEqual(
             _select_redirects(["#include <stdio.h>\n"], overlay=overlay, state=state),
@@ -378,7 +380,7 @@ class RuleStageTests(unittest.TestCase):
                 root / "kernel.cu",
                 "#include <hip/hip_runtime.h>\nhipProfilerStart();\n",
             )
-            state = _RunState()
+            state = ConversionState()
             _apply_rules(root, root / "out", state)
             self.assertEqual(len(state.changes), 2)
             self.assertEqual({path for path, _change in state.changes}, {"kernel.cu"})
@@ -398,7 +400,7 @@ class RuleStageTests(unittest.TestCase):
                 "cudaMalloc(&p, 10);\n"
                 "asm volatile(\"nop;\");\n",
             )
-            state = _RunState()
+            state = ConversionState()
             _inspect_residuals(root, state)
             kinds = {issue.kind for issue in state.issues}
             self.assertIn("residual-cuda-include", kinds)

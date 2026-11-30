@@ -1,8 +1,11 @@
 # Generic project conversion
 
-Status: **developer preview**, implemented in `src/rocm10_samples_compat/project.py`.
-It is validated for CUDA 12.9 source trees on ROCm 10.0.0 and is not a support
-statement for arbitrary CUDA applications. See
+Status: **developer preview**. Project discovery, compile-database/CMake
+configuration and reporting live in `src/rocm10_samples_compat/project.py`;
+the conversion stages it delegates to are the shared core in
+`src/rocm10_samples_compat/conversion.py`. It is validated for CUDA 12.9 source
+trees on ROCm 10.0.0 and is not a support statement for arbitrary CUDA
+applications. See
 [`evidence/generic-conversion-rocm10.md`](evidence/generic-conversion-rocm10.md)
 for the measured checks.
 

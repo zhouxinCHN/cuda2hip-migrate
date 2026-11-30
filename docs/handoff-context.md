@@ -67,6 +67,12 @@ Implemented:
   with no `case.json`, CMake project or compile database; optional include,
   define, library, build-flag, run-argument and expected-check values are
   explicit argv tokens supplied by the caller;
+- shared source-conversion core in `conversion.py`: pre-HIPIFY routing,
+  per-unit and standalone-header HIPIFY, deterministic rules, residual-CUDA
+  inspection and requirement collection operate on a caller-supplied tree and
+  translation units. `project.py` now owns only discovery, compile-database and
+  CMake configuration, reports and the CLI-facing outcome; `convert` delegates
+  all conversion stages to the core with identical output;
 - project-level `convert` developer preview for arbitrary source trees:
   recursive layout, optional explicit compile database, automatic CMake
   configuration when a root `CMakeLists.txt` exists, response-file expansion,
