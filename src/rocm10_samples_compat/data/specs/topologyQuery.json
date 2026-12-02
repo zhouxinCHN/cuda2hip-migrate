@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "topologyQuery",
+  "path": "1_Utilities/topologyQuery",
+  "sources": [
+    "topologyQuery.cu"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 120
+  },
+  "c3": {
+    "mode": "exit-status"
+  },
+  "notes": "Prints GPU/CPU peer topology through cudaDeviceGetP2PAttribute and cudaDeviceGetAttribute. No self-check, so C3 is the exit status only."
+}

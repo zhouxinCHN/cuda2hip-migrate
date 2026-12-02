@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "name": "simpleMPI",
+  "path": "0_Introduction/simpleMPI",
+  "sources": ["simpleMPI.cpp", "simpleMPI.cu"],
+  "build": {
+    "compiler": "mpicxx",
+    "separable_compilation": true
+  },
+  "run": {
+    "launcher": ["mpirun", "-np", "2"],
+    "timeout_seconds": 120
+  },
+  "c3": {
+    "mode": "marker",
+    "marker": "PASSED"
+  },
+  "notes": "Requires an OpenMPI-compatible mpicxx/mpirun. The MPI wrapper supplies host include/link options and sets OMPI_CXX=hipcc; two ranks run on the target GPU and the sample's own PASSED marker is required."
+}

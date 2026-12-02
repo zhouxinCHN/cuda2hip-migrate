@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "name": "template",
+  "path": "0_Introduction/template",
+  "sources": [
+    "template.cu",
+    "template_cpu.cpp"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 180
+  },
+  "c3": {
+    "mode": "exit-status"
+  },
+  "notes": "Minimal starting point sample: GPU and CPU reference results are compared and the exit status is the sample's own bTestResult."
+}

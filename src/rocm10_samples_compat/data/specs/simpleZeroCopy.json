@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "simpleZeroCopy",
+  "path": "0_Introduction/simpleZeroCopy",
+  "sources": [
+    "simpleZeroCopy.cu"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 180
+  },
+  "c3": {
+    "mode": "exit-status"
+  },
+  "notes": "Uses mapped pinned host memory for a vector add and exits by comparing the error norm with the reference norm; C3 is that numeric check via the exit status."
+}

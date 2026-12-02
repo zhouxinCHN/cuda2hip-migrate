@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "name": "cudaOpenMP",
+  "path": "0_Introduction/cudaOpenMP",
+  "sources": [
+    "cudaOpenMP.cu"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 180
+  },
+  "build": {
+    "separable_compilation": true,
+    "extra_flags": [
+      "-fopenmp"
+    ],
+    "all_device_architectures": true
+  },
+  "c3": {
+    "mode": "exit-status"
+  },
+  "notes": "Hybrid OpenMP + CUDA sample: one OpenMP thread per GPU runs a reduction, and the exit status is the sample's own per-thread result comparison. The CUDA build uses separable compilation and links OpenMP::OpenMP_CXX, so the spec builds with -fgpu-rdc and -fopenmp; ROCm's clang ships its own omp.h and libgomp, so no system OpenMP package is involved. Like simpleCallback it launches on every enumerated device, so it needs a code object per installed architecture: with a single-architecture binary the iGPU launch fails and the result check fails."
+}

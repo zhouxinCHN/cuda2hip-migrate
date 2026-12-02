@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "simplePrintf",
+  "path": "0_Introduction/simplePrintf",
+  "sources": [
+    "simplePrintf.cu"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 120
+  },
+  "c3": {
+    "mode": "exit-status"
+  },
+  "notes": "Device-side printf sample: a 2x2 grid of 2x2x2 blocks prints 8 lines. There is no self-check, so C3 is the exit status, which still proves the printf path flushed inside a successful synchronisation."
+}

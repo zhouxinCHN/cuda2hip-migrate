@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "name": "simpleOccupancy",
+  "path": "0_Introduction/simpleOccupancy",
+  "sources": [
+    "simpleOccupancy.cu"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 120
+  },
+  "c3": {
+    "mode": "marker",
+    "marker": "Test PASSED"
+  },
+  "notes": "Runs six integer-vector kernels and verifies every element against the host value; prints 'Test PASSED' only when all of them match. The build needs -fwrapv: the sample's own checker evaluates i*i for i up to 1,000,000 in 32-bit int, which is signed-overflow UB at i >= 65536, and the clang host compiler hipcc uses folds the comparison differently from the value it prints (g++ and nvcc do not). With -fwrapv the wrap-around is defined, which is what GCC and the CUDA build actually computed.",
+  "build": {
+    "extra_flags": [
+      "-fwrapv"
+    ]
+  }
+}

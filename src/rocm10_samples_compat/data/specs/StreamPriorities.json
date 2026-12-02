@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "StreamPriorities",
+  "path": "3_CUDA_Features/StreamPriorities",
+  "sources": [
+    "StreamPriorities.cu"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 300
+  },
+  "c3": {
+    "mode": "exit-status"
+  },
+  "notes": "Creates a low- and a high-priority stream and times two identical kernels; there is no correctness check, so C3 is the exit status only. The CUDA build uses separable compilation and --extended-lambda."
+}

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "clock",
+  "path": "0_Introduction/clock",
+  "sources": [
+    "clock.cu"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 120
+  },
+  "c3": {
+    "mode": "exit-status"
+  },
+  "notes": "Measures clock() inside a kernel and prints average clocks/block; the sample contains no self-check, so C3 is the exit status only."
+}

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "name": "fp16ScalarProduct",
+  "path": "0_Introduction/fp16ScalarProduct",
+  "sources": [
+    "fp16ScalarProduct.cu"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 180
+  },
+  "c3": {
+    "mode": "marker",
+    "marker": "&&&& fp16ScalarProduct PASSED"
+  },
+  "notes": "Compares a half2 dot product computed with intrinsics against native half2 operators and prints PASSED only when the difference is below 1e-5. Uses __half/half2 from cuda_fp16.h, which HIPIFY maps to hip_fp16.h."
+}

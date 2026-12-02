@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "name": "simpleTemplates",
+  "path": "0_Introduction/simpleTemplates",
+  "sources": [
+    "simpleTemplates.cu"
+  ],
+  "libraries": [],
+  "run": {
+    "args": [],
+    "timeout_seconds": 300
+  },
+  "c3": {
+    "mode": "marker",
+    "marker": "Test Results: 0 Failures"
+  },
+  "notes": "Runs the templated shared-memory reduction for float/32 and int/64 and prints a failure count; C3 accepts only zero failures. sharedmem.cuh is a project header, not a source."
+}
